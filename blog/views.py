@@ -23,7 +23,14 @@ from django.utils.text import get_valid_filename
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from .intake import IntakeError, authenticate_token, submit_digest
+from .intake import (
+    DEFAULT_SERIES_SLUG,
+    INTAKE_JSON_SCHEMA,
+    IntakeError,
+    authenticate_token,
+    fetch_newsletters_from_gmail,
+    submit_digest,
+)
 from .models import (
     BlogPost,
     TIL,
@@ -512,10 +519,40 @@ def martor_local_uploader(request):
 INTAKE_MAX_REQUEST_BYTES = 512 * 1024
 
 
+def intake_schema_api(request):
+    """GET /api/intake/schema/ - machine-readable JSON Schema for agent submissions."""
+    return JsonResponse(INTAKE_JSON_SCHEMA)
+
+
+def newsletters_api(request):
+    """GET /api/newsletters/ - authenticated agents read recent Gmail-labeled newsletters."""
+    header = request.headers.get("Authorization", "")
+    key = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if not authenticate_token(key):
+        return JsonResponse(
+            {"ok": False, "error": "invalid or missing token"}, status=401
+        )
+
+    try:
+        days = max(0, min(14, int(request.GET.get("days", "2"))))
+        limit = max(1, min(50, int(request.GET.get("limit", "20"))))
+    except ValueError:
+        return JsonResponse(
+            {"ok": False, "error": "'days' and 'limit' must be integers"}, status=400
+        )
+
+    unseen_only = request.GET.get("unseen", "").lower() in ("1", "true", "yes")
+    label = (request.GET.get("label") or "").strip() or None
+    result = fetch_newsletters_from_gmail(
+        label=label, since_days=days, unseen_only=unseen_only, limit=limit
+    )
+    return JsonResponse({"ok": True, **result})
+
+
 @csrf_exempt
 @require_POST
 def intake_api(request):
-    """POST /api/intake/ - authenticated agents submit digests as drafts."""
+    """POST /api/intake/ - authenticated agents submit Morning Digests as drafts."""
     header = request.headers.get("Authorization", "")
     key = header[7:].strip() if header.lower().startswith("bearer ") else ""
     agent = authenticate_token(key)
@@ -537,16 +574,20 @@ def intake_api(request):
 
     try:
         digest, created = submit_digest(
-            series=payload.get("series", ""),
+            series=payload.get("series") or DEFAULT_SERIES_SLUG,
             title=payload.get("title", ""),
             digest_date=payload.get("date", ""),
             body=payload.get("body", "") or "",
             items=payload.get("items"),
+            sections=payload.get("sections"),
+            lede=payload.get("lede", "") or "",
+            tickers=payload.get("tickers"),
             external_id=str(payload.get("external_id", "") or ""),
             tags=payload.get("tags") or [],
             source_url=payload.get("source_url", "") or "",
             source="api",
             agent=agent,
+            strict=True,
         )
     except IntakeError as exc:
         return JsonResponse({"ok": False, "error": str(exc)}, status=400)
@@ -566,7 +607,7 @@ def intake_api(request):
 
 
 def digest_index(request):
-    """Landing page for the Digests section: one card per series."""
+    """Landing page for the Digests section (unified around Morning Digest)."""
     latest_by_series = {}
     published_digests = (
         Digest.objects.filter(status=Digest.STATUS_PUBLISHED, series__is_active=True)
@@ -590,17 +631,11 @@ def digest_index(request):
         ({"series": d.series, "latest": d} for d in latest_by_series.values()),
         key=lambda entry: entry["series"].name.lower(),
     )
-    latest_briefing = (
-        DailyBriefing.objects.filter(is_published=True)
-        .only("briefing_date", "slug")
-        .first()
-    )
     return render(
         request,
         "blog/digest_index.html",
         {
             "series_list": series_list,
-            "latest_briefing": latest_briefing,
             "sponsor": Sponsor.active_for(Sponsor.PLACEMENT_DIGESTS),
         },
     )

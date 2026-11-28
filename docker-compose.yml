@@ -63,6 +63,8 @@ services:
       GUMROAD_WEBHOOK_TOKEN: ${GUMROAD_WEBHOOK_TOKEN}
       GMAIL_USER: ${GMAIL_USER:-}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
+      GMAIL_NEWSLETTER_LABEL: ${GMAIL_NEWSLETTER_LABEL:-Newsletters}
+      GMAIL_NEWSLETTER_ALLOWED_SENDERS: ${GMAIL_NEWSLETTER_ALLOWED_SENDERS:-}
       BRIEFINGS_FEED_MIRROR: ${BRIEFINGS_FEED_MIRROR:-false}
     healthcheck:
       test: ["CMD", "python", "-c", "import os, urllib.request; h = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost').split(',')[0].strip(); urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/about/', headers={'Host': h, 'X-Forwarded-Proto': 'https'}), timeout=5)"]
@@ -90,8 +92,13 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-weblog}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_HOST: db
-      # Optional review keys (Jev preferred): with neither, the daily review step is skipped, never failed.
+      # Optional LLM/triage keys + Gmail label kept isolated from the public web container.
+      GMAIL_USER: ${GMAIL_USER:-}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
+      GMAIL_NEWSLETTER_LABEL: ${GMAIL_NEWSLETTER_LABEL:-Newsletters}
+      GMAIL_NEWSLETTER_ALLOWED_SENDERS: ${GMAIL_NEWSLETTER_ALLOWED_SENDERS:-}
       JEV_API_KEY: ${JEV_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
       db:

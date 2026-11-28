@@ -13,6 +13,8 @@ urlpatterns = [
         name="digest_detail",
     ),
     path("api/intake/", views.intake_api, name="intake_api"),
+    path("api/intake/schema/", views.intake_schema_api, name="intake_schema_api"),
+    path("api/newsletters/", views.newsletters_api, name="newsletters_api"),
     path("briefing/", views.briefing_latest, name="briefing_latest"),
     path("briefings/", views.briefing_list, name="briefing_list"),
     path("briefings/archive/", views.briefing_archive, name="briefing_archive"),

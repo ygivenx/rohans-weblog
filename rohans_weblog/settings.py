@@ -44,6 +44,12 @@ PRODUCTS_FEED_MIRROR = (
 )
 GMAIL_USER = os.environ.get("GMAIL_USER", "").strip()
 GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
+GMAIL_NEWSLETTER_LABEL = os.environ.get("GMAIL_NEWSLETTER_LABEL", "Newsletters").strip()
+GMAIL_NEWSLETTER_ALLOWED_SENDERS = [
+    s.strip().lower()
+    for s in os.environ.get("GMAIL_NEWSLETTER_ALLOWED_SENDERS", "").split(",")
+    if s.strip()
+]
 BRIEFING_EMAIL_SUBJECT = os.environ.get(
     "BRIEFING_EMAIL_SUBJECT", "BRIEFING_AUTO_PUBLISH"
 ).strip()

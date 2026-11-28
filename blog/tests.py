@@ -502,3 +502,267 @@ class MonetizationTests(TestCase):
             _gumroad_summary({"description": raw}),
             "Fast local voice dictation & transcription for macOS.",
         )
+
+    def test_intake_schema_and_structured_morning_digest_enforcement(self):
+        from .intake import create_agent_token
+        from .models import Digest, Series
+
+        schema_resp = self.client.get(reverse("blog:intake_schema_api"))
+        self.assertEqual(schema_resp.status_code, 200)
+        schema = schema_resp.json()
+        self.assertEqual(schema["title"], "MorningDigestPayload")
+        self.assertEqual(schema["properties"]["series"]["default"], "morning-digest")
+
+        Series.objects.create(
+            name="Morning Digest", slug="morning-digest", auto_publish=True
+        )
+        _, key = create_agent_token("stevens")
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {key}"}
+
+        # Raw HTML in freeform body is rejected with HTTP 400
+        bad_html = self.client.post(
+            reverse("blog:intake_api"),
+            data=json.dumps(
+                {
+                    "title": "Bad HTML",
+                    "date": "2026-11-28",
+                    "body": '<div style="color:red">nope</div>',
+                }
+            ),
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(bad_html.status_code, 400)
+        self.assertIn("raw HTML", bad_html.json()["error"])
+
+        # Duplicate H1 in freeform body is rejected with HTTP 400
+        bad_h1 = self.client.post(
+            reverse("blog:intake_api"),
+            data=json.dumps(
+                {
+                    "title": "Bad H1",
+                    "date": "2026-11-28",
+                    "body": "# Duplicate Title\n\nBody text.",
+                }
+            ),
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(bad_h1.status_code, 400)
+
+        # Structured sections payload defaults to morning-digest and compiles cleanly
+        good = self.client.post(
+            reverse("blog:intake_api"),
+            data=json.dumps(
+                {
+                    "title": "Frontier Systems & Eval Loops",
+                    "date": "2026-11-28",
+                    "lede": "Two crisp sentences framing today's signals.",
+                    "tags": ["ai", "systems"],
+                    "tickers": [{"name": "NVDA", "value": "142.10", "change": "+1.8%"}],
+                    "sections": [
+                        {
+                            "heading": "Model Releases",
+                            "items": [
+                                {
+                                    "title": "New Eval Benchmark",
+                                    "url": "https://example.com/eval",
+                                    "summary": "A concise summary of the release.",
+                                    "why_it_matters": "Raises the bar for agent reliability.",
+                                    "deep_dive": "Methodology details go here.",
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ),
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(good.status_code, 201)
+        data = good.json()
+        self.assertEqual(data["series"], "morning-digest")
+        digest = Digest.objects.get(pk=data["id"])
+        self.assertIn("## Model Releases", digest.body_md)
+        self.assertIn(
+            "### [New Eval Benchmark](https://example.com/eval)", digest.body_md
+        )
+        self.assertIn("> **Why it matters:** Raises the bar", digest.body_md)
+        self.assertIn("<details>", digest.body_md)
+
+        # Unified /digests/ page lists Morning Digest without duplicate Daily Intelligence Briefing
+        index_resp = self.client.get(reverse("blog:digest_index"))
+        self.assertEqual(index_resp.status_code, 200)
+        self.assertContains(index_resp, "Morning Digest")
+        self.assertNotContains(index_resp, "Daily Intelligence Briefing")
+
+    @patch("blog.views.fetch_newsletters_from_gmail")
+    def test_newsletter_email_parser_and_api(self, mock_fetch):
+        import email as py_email
+
+        from .intake import create_agent_token, parse_newsletter_email
+
+        raw_msg = py_email.message_from_string(
+            "From: Stratechery <ben@stratechery.example>\r\n"
+            "Subject: AI Infrastructure Economics\r\n"
+            "Date: Fri, 27 Nov 2026 08:00:00 -0800\r\n"
+            "MIME-Version: 1.0\r\n"
+            "Content-Type: text/html; charset=utf-8\r\n\r\n"
+            "<html><head><style>body{color:red}</style></head><body>"
+            "<h1>AI Infrastructure</h1>"
+            "<p>Read the <a href='https://example.com/essay'>full essay</a>.</p>"
+            "</body></html>"
+        )
+        parsed = parse_newsletter_email(raw_msg)
+        self.assertEqual(parsed["subject"], "AI Infrastructure Economics")
+        self.assertEqual(parsed["sender"], "Stratechery")
+        self.assertIn("full essay", parsed["body"])
+        self.assertNotIn("color:red", parsed["body"])
+        self.assertIn("https://example.com/essay", parsed["links"])
+
+        # Endpoint requires valid AgentToken
+        unauth = self.client.get(reverse("blog:newsletters_api"))
+        self.assertEqual(unauth.status_code, 401)
+
+        _, key = create_agent_token("muse")
+        mock_fetch.return_value = {
+            "checked": True,
+            "label": "Newsletters",
+            "newsletters": [parsed],
+        }
+        authed = self.client.get(
+            reverse("blog:newsletters_api") + "?days=1&unseen=1",
+            HTTP_AUTHORIZATION=f"Bearer {key}",
+        )
+        self.assertEqual(authed.status_code, 200)
+        self.assertEqual(len(authed.json()["newsletters"]), 1)
+        mock_fetch.assert_called_once_with(
+            label=None, since_days=1, unseen_only=True, limit=20
+        )
+
+    @patch("blog.morning_digest.synthesize_with_openai")
+    @patch("blog.morning_digest.score_candidate_with_jev")
+    @patch("blog.morning_digest.fetch_newsletters_from_gmail")
+    def test_morning_digest_jev_triage_dedupe_and_grounding(
+        self, mock_fetch, mock_jev, mock_openai
+    ):
+        from .models import Digest, Series
+        from .morning_digest import (
+            enforce_grounded_urls,
+            prepare_story_text,
+            run_morning_digest_pipeline,
+        )
+
+        Series.objects.create(
+            name="Morning Digest", slug="morning-digest", auto_publish=False
+        )
+
+        # Two newsletters link the same canonical URL (with different utm params) + one low-signal ad
+        mock_fetch.return_value = {
+            "checked": True,
+            "label": "Newsletters",
+            "newsletters": [
+                {
+                    "id": "m1",
+                    "date": "2026-11-28",
+                    "sender": "Interconnects",
+                    "sender_email": "n@interconnects.ai",
+                    "subject": "RLVR Scaling Laws",
+                    "body": "Detailed technical breakdown of RLVR scaling.",
+                    "links": ["https://example.com/rlvr?utm_source=a"],
+                },
+                {
+                    "id": "m2",
+                    "date": "2026-11-28",
+                    "sender": "Import AI",
+                    "sender_email": "n@importai.net",
+                    "subject": "RLVR Scaling Laws recap",
+                    "body": "Second newsletter covering the same RLVR paper.",
+                    "links": ["https://www.example.com/rlvr/?ref=b"],
+                },
+                {
+                    "id": "m3",
+                    "date": "2026-11-28",
+                    "sender": "Promo Co",
+                    "sender_email": "ads@promo.example",
+                    "subject": "50% off webinar!",
+                    "body": "Buy our webinar ticket today.",
+                    "links": ["https://promo.example/buy"],
+                },
+            ],
+        }
+
+        def fake_jev(candidate, api_key):
+            if "Promo" in candidate.sender:
+                candidate.p_signal = 0.12
+                candidate.p_novelty = 0.1
+            else:
+                candidate.p_signal = 0.92
+                candidate.p_novelty = 0.88
+                candidate.section = "models_research"
+                candidate.depth = "feature"
+            return candidate
+
+        mock_jev.side_effect = fake_jev
+        mock_openai.return_value = {
+            "title": "RLVR Scaling & Verification Gains",
+            "lede": "New empirical work shows verifier quality drives post-training scaling.",
+            "tags": ["ai", "rl"],
+            "sections": [
+                {
+                    "heading": "Models & Research",
+                    "items": [
+                        {
+                            "title": "RLVR Scaling Laws",
+                            "url": "https://example.com/rlvr?utm_source=a",
+                            "summary": "Empirical scaling curves for verifiable rewards.",
+                            "why_it_matters": "Shifts focus toward verifier design.",
+                            "deep_dive": "",
+                        }
+                    ],
+                }
+            ],
+        }
+
+        with patch.dict("os.environ", {"JEV_API_KEY": "jev-test-key"}):
+            result = run_morning_digest_pipeline(since_days=1, digest_date="2026-11-28")
+
+        self.assertEqual(result["status"], "submitted")
+        self.assertEqual(result["candidates"], 2)  # m1 + m2 merged into 1
+        self.assertEqual(result["selected"], 1)  # promo filtered out by Jev
+        self.assertTrue(result["jev_used"])
+        digest = Digest.objects.get(pk=result["digest_id"])
+        self.assertEqual(digest.status, Digest.STATUS_DRAFT)
+        self.assertIn("## Models & Research", digest.body_md)
+
+        # URL grounding strips hallucinated URLs
+        grounded = enforce_grounded_urls(
+            {
+                "sections": [
+                    {
+                        "heading": "Test",
+                        "items": [
+                            {
+                                "title": "Hallucinated",
+                                "url": "https://evil.example/fake",
+                            }
+                        ],
+                    }
+                ]
+            },
+            ["https://example.com/rlvr?utm_source=a"],
+        )
+        self.assertEqual(grounded["sections"][0]["items"][0]["url"], "")
+
+        # Long essays keep opening + structural highlights + closing conclusion
+        long_essay = (
+            " ".join(["intro"] * 900)
+            + "\n## Key Finding 42%\n"
+            + " ".join(["middle"] * 1500)
+            + "\n"
+            + " ".join(["conclusion"] * 600)
+        )
+        prepared = prepare_story_text(long_essay, max_words=2500)
+        self.assertIn("intro", prepared)
+        self.assertIn("## Key Finding 42%", prepared)
+        self.assertIn("conclusion", prepared)

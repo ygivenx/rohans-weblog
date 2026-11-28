@@ -10,11 +10,12 @@ import email
 import email.header
 import email.utils
 import hashlib
+import html as html_lib
 import imaplib
 import logging
 import re
 import secrets
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -29,6 +30,124 @@ logger = logging.getLogger(__name__)
 MAX_BODY_CHARS = 200_000
 MAX_TITLE_CHARS = 255
 MAX_TAGS = 10
+DEFAULT_SERIES_SLUG = "morning-digest"
+
+DISALLOWED_HTML_RE = re.compile(
+    r"<\s*/?\s*(?:div|span|style|script|iframe|table|tr|td|th|font|center|section|article|header|footer|html|head|body|link|meta)\b"
+    r"|\bstyle\s*=",
+    re.IGNORECASE,
+)
+MARKDOWN_H1_RE = re.compile(r"^#\s+\S", re.MULTILINE)
+
+INTAKE_JSON_SCHEMA = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "MorningDigestPayload",
+    "description": (
+        "Strict structured payload for Stevens, Muse, and Gemini to submit "
+        "Morning Digests rendered natively in rohansweblog.com's editorial style."
+    ),
+    "type": "object",
+    "required": ["title", "date", "sections"],
+    "additionalProperties": False,
+    "properties": {
+        "series": {
+            "type": "string",
+            "default": DEFAULT_SERIES_SLUG,
+            "description": "Target series slug (defaults to 'morning-digest').",
+        },
+        "title": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 120,
+            "description": "Concise editorial headline (no emojis, no H1 prefix).",
+        },
+        "date": {
+            "type": "string",
+            "pattern": r"^\d{4}-\d{2}-\d{2}$",
+            "description": "Edition date in YYYY-MM-DD format.",
+        },
+        "external_id": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "Optional idempotency key (defaults to date).",
+        },
+        "lede": {
+            "type": "string",
+            "maxLength": 600,
+            "description": "1-3 sentence executive summary shown at the top.",
+        },
+        "tags": {
+            "type": "array",
+            "maxItems": MAX_TAGS,
+            "items": {"type": "string", "minLength": 1, "maxLength": 40},
+        },
+        "tickers": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+                "type": "object",
+                "required": ["name", "value"],
+                "additionalProperties": False,
+                "properties": {
+                    "name": {"type": "string", "minLength": 1, "maxLength": 24},
+                    "value": {"type": "string", "minLength": 1, "maxLength": 32},
+                    "change": {"type": "string", "maxLength": 24},
+                },
+            },
+        },
+        "sections": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+                "type": "object",
+                "required": ["heading", "items"],
+                "additionalProperties": False,
+                "properties": {
+                    "heading": {"type": "string", "minLength": 2, "maxLength": 80},
+                    "items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 12,
+                        "items": {
+                            "type": "object",
+                            "required": ["title", "summary"],
+                            "additionalProperties": False,
+                            "properties": {
+                                "title": {
+                                    "type": "string",
+                                    "minLength": 2,
+                                    "maxLength": 160,
+                                },
+                                "url": {
+                                    "type": "string",
+                                    "pattern": r"^https?://",
+                                },
+                                "summary": {
+                                    "type": "string",
+                                    "minLength": 10,
+                                    "maxLength": 1200,
+                                },
+                                "why_it_matters": {
+                                    "type": "string",
+                                    "maxLength": 500,
+                                },
+                                "deep_dive": {
+                                    "type": "string",
+                                    "maxLength": 2500,
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+        "source_url": {
+            "type": "string",
+            "pattern": r"^https?://",
+        },
+    },
+}
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 GMAIL_REDIRECT_RE = re.compile(
@@ -85,6 +204,122 @@ def clean_body(text):
     return EMAIL_RE.sub("", cleaned).strip()
 
 
+def _reject_disallowed_html(text, field_name):
+    match = DISALLOWED_HTML_RE.search(text or "")
+    if match:
+        raise IntakeError(
+            f"'{field_name}' must not contain raw HTML/inline styles "
+            f"(found '{match.group(0).strip()}'); submit plain text or structured 'sections'"
+        )
+
+
+def validate_markdown_body(body):
+    """Enforce clean editorial Markdown (no raw layout HTML or duplicate H1)."""
+    _reject_disallowed_html(body, "body")
+    if MARKDOWN_H1_RE.search(body or ""):
+        raise IntakeError(
+            "'body' must not contain '# H1' headings (the page renders 'title' as H1; use '##' for sections)"
+        )
+
+
+def _strip_md_control(text):
+    return str(text or "").strip().replace("\r\n", "\n")
+
+
+def sections_to_markdown(sections, *, lede="", tickers=None):
+    """Deterministically compile structured sections/tickers/lede into canonical Markdown."""
+    if not isinstance(sections, list) or not sections:
+        raise IntakeError("'sections' must be a non-empty list")
+
+    parts = []
+    lede_text = _strip_md_control(lede)
+    if lede_text:
+        _reject_disallowed_html(lede_text, "lede")
+        parts.append(lede_text)
+        parts.append("")
+
+    if tickers:
+        if not isinstance(tickers, list):
+            raise IntakeError("'tickers' must be a list")
+        ticker_cells = []
+        for idx, tick in enumerate(tickers[:20]):
+            if (
+                not isinstance(tick, dict)
+                or not tick.get("name")
+                or not tick.get("value")
+            ):
+                raise IntakeError(f"tickers[{idx}] requires 'name' and 'value'")
+            name = _strip_md_control(tick["name"])
+            val = _strip_md_control(tick["value"])
+            chg = _strip_md_control(tick.get("change", ""))
+            _reject_disallowed_html(f"{name} {val} {chg}", f"tickers[{idx}]")
+            ticker_cells.append(f"**{name}** {val}" + (f" ({chg})" if chg else ""))
+        if ticker_cells:
+            parts.append(" · ".join(ticker_cells))
+            parts.append("")
+
+    for s_idx, section in enumerate(sections):
+        if not isinstance(section, dict) or not section.get("heading"):
+            raise IntakeError(f"sections[{s_idx}] requires 'heading'")
+        heading = _strip_md_control(section["heading"]).lstrip("#").strip()
+        _reject_disallowed_html(heading, f"sections[{s_idx}].heading")
+        sec_items = section.get("items")
+        if not isinstance(sec_items, list) or not sec_items:
+            raise IntakeError(f"sections[{s_idx}].items must be a non-empty list")
+
+        if s_idx > 0:
+            parts.append("---")
+            parts.append("")
+        parts.append(f"## {heading}")
+        parts.append("")
+
+        for i_idx, item in enumerate(sec_items):
+            if not isinstance(item, dict) or not item.get("title"):
+                raise IntakeError(f"sections[{s_idx}].items[{i_idx}] requires 'title'")
+            title = _strip_md_control(item["title"])
+            _reject_disallowed_html(title, f"sections[{s_idx}].items[{i_idx}].title")
+            url = _strip_md_control(item.get("url", ""))
+            if url and not re.match(r"^https?://", url, re.IGNORECASE):
+                raise IntakeError(
+                    f"sections[{s_idx}].items[{i_idx}].url must be http(s)"
+                )
+            summary = _strip_md_control(item.get("summary", ""))
+            if not summary:
+                raise IntakeError(
+                    f"sections[{s_idx}].items[{i_idx}] requires 'summary'"
+                )
+            _reject_disallowed_html(
+                summary, f"sections[{s_idx}].items[{i_idx}].summary"
+            )
+
+            parts.append(f"### [{title}]({url})" if url else f"### {title}")
+            parts.append("")
+            parts.append(summary)
+            parts.append("")
+
+            why = _strip_md_control(item.get("why_it_matters", ""))
+            if why:
+                _reject_disallowed_html(
+                    why, f"sections[{s_idx}].items[{i_idx}].why_it_matters"
+                )
+                parts.append(f"> **Why it matters:** {why}")
+                parts.append("")
+
+            deep = _strip_md_control(item.get("deep_dive", ""))
+            if deep:
+                _reject_disallowed_html(
+                    deep, f"sections[{s_idx}].items[{i_idx}].deep_dive"
+                )
+                parts.append("<details>")
+                parts.append("<summary>Go deeper</summary>")
+                parts.append("")
+                parts.append(deep)
+                parts.append("</details>")
+                parts.append("")
+
+    return "\n".join(parts).strip()
+
+
 def items_to_markdown(items):
     """Turn [{title, url, summary}] into a markdown list."""
     lines = []
@@ -119,16 +354,20 @@ def _parse_date(value):
 @transaction.atomic
 def submit_digest(
     *,
-    series,
+    series=DEFAULT_SERIES_SLUG,
     title,
     digest_date,
     body="",
     items=None,
+    sections=None,
+    lede="",
+    tickers=None,
     external_id="",
     tags=None,
     source_url="",
     source="api",
     agent=None,
+    strict=False,
 ):
     """
     Validate, clean and upsert a Digest. Returns (digest, created).
@@ -137,9 +376,10 @@ def submit_digest(
     never silently re-publishes something that was a draft.
     """
     if isinstance(series, str):
-        series_obj = Series.objects.filter(slug=series, is_active=True).first()
+        series_slug = series.strip() or DEFAULT_SERIES_SLUG
+        series_obj = Series.objects.filter(slug=series_slug, is_active=True).first()
         if not series_obj:
-            raise IntakeError(f"unknown or inactive series '{series}'")
+            raise IntakeError(f"unknown or inactive series '{series_slug}'")
     else:
         series_obj = series
 
@@ -151,12 +391,17 @@ def submit_digest(
 
     parsed_date = _parse_date(digest_date)
 
-    if items:
-        if not isinstance(items, list):
-            raise IntakeError("'items' must be a list")
-        body = (body + "\n\n" if body else "") + items_to_markdown(items)
+    if sections is not None:
+        body = sections_to_markdown(sections, lede=lede, tickers=tickers)
+    else:
+        if strict and body:
+            validate_markdown_body(body)
+        if items:
+            if not isinstance(items, list):
+                raise IntakeError("'items' must be a list")
+            body = (body + "\n\n" if body else "") + items_to_markdown(items)
     if not (body or "").strip():
-        raise IntakeError("provide 'body' or 'items'")
+        raise IntakeError("provide 'sections', 'body', or 'items'")
     if len(body) > MAX_BODY_CHARS:
         raise IntakeError(f"content exceeds {MAX_BODY_CHARS} characters")
 
@@ -339,3 +584,169 @@ def sync_digests_from_gmail():
         except Exception:
             pass
     return {"submitted": submitted, "rejected": rejected, "checked": True}
+
+
+# --- Gmail newsletter label reader ----------------------------------------
+
+_STYLE_SCRIPT_RE = re.compile(
+    r"<(?:style|script|head|title)[^>]*>.*?</(?:style|script|head|title)>",
+    re.IGNORECASE | re.DOTALL,
+)
+_BLOCK_TAG_RE = re.compile(
+    r"</?(?:p|div|br|li|tr|h[1-6]|blockquote|section|article|hr)[^>]*>",
+    re.IGNORECASE,
+)
+_ANCHOR_RE = re.compile(
+    r'<a\s+[^>]*href=["\'](https?://[^"\']+)["\'][^>]*>(.*?)</a>',
+    re.IGNORECASE | re.DOTALL,
+)
+_ANY_TAG_RE = re.compile(r"<[^>]+>")
+_URL_RE = re.compile(r"https?://[^\s<>)\"']+")
+
+
+def _decode_header_value(raw_val):
+    if not raw_val:
+        return ""
+    return str(email.header.make_header(email.header.decode_header(raw_val))).strip()
+
+
+def _html_body(msg):
+    parts = msg.walk() if msg.is_multipart() else [msg]
+    for part in parts:
+        if part.get_content_type() == "text/html":
+            payload = part.get_payload(decode=True)
+            if payload:
+                return payload.decode(part.get_content_charset() or "utf-8", "replace")
+    return ""
+
+
+def _html_to_clean_text(raw_html):
+    """Convert newsletter HTML (e.g. Substack) into clean plain text."""
+    text = _STYLE_SCRIPT_RE.sub("", raw_html or "")
+    text = _ANCHOR_RE.sub(
+        lambda m: f"{_ANY_TAG_RE.sub('', m.group(2)).strip()} ({m.group(1)})",
+        text,
+    )
+    text = _BLOCK_TAG_RE.sub("\n", text)
+    text = _ANY_TAG_RE.sub("", text)
+    text = html_lib.unescape(text)
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.splitlines()]
+    # Collapse excessive blank lines
+    out = []
+    for ln in lines:
+        if ln or (out and out[-1]):
+            out.append(ln)
+    return "\n".join(out).strip()
+
+
+def _sender_allowed(sender_email, allowlist):
+    if not allowlist:
+        return True
+    addr = (sender_email or "").lower()
+    domain = addr.split("@", 1)[1] if "@" in addr else ""
+    for rule in allowlist:
+        rule = rule.lstrip("@").lower()
+        if addr == rule or domain == rule or domain.endswith(f".{rule}"):
+            return True
+    return False
+
+
+def parse_newsletter_email(msg):
+    """Extract clean structured content from a newsletter email."""
+    subject = _decode_header_value(msg.get("Subject", ""))
+    sender_name, sender_email = email.utils.parseaddr(msg.get("From", ""))
+    sender_name = _decode_header_value(sender_name) or sender_email
+    parsed_dt = (
+        email.utils.parsedate_to_datetime(msg["Date"]) if msg.get("Date") else None
+    )
+    when = (parsed_dt or timezone.now()).date().isoformat()
+
+    plain = _plain_text_body(msg).strip()
+    if len(plain) < 120:
+        html_src = _html_body(msg)
+        if html_src:
+            plain = _html_to_clean_text(html_src)
+
+    cleaned = clean_body(plain)
+    links = list(dict.fromkeys(_URL_RE.findall(cleaned)))[:25]
+    msg_id = (msg.get("Message-ID") or "").strip() or hashlib.sha256(
+        f"{sender_email}:{subject}:{when}".encode("utf-8")
+    ).hexdigest()[:16]
+
+    return {
+        "id": msg_id,
+        "date": when,
+        "sender": sender_name,
+        "sender_email": sender_email.lower(),
+        "subject": clean_body(subject) or "(No subject)",
+        "body": cleaned[:25_000],
+        "links": links,
+    }
+
+
+def fetch_newsletters_from_gmail(
+    *,
+    label=None,
+    since_days=2,
+    unseen_only=False,
+    limit=25,
+    mark_seen=False,
+):
+    """
+    Read recent newsletters from a dedicated Gmail label (never raw INBOX).
+    Read-only by default so emails are never deleted or modified.
+    """
+    user = getattr(settings, "GMAIL_USER", "").strip()
+    password = getattr(settings, "GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
+    target_label = (
+        label or getattr(settings, "GMAIL_NEWSLETTER_LABEL", "Newsletters")
+    ).strip()
+    allowlist = getattr(settings, "GMAIL_NEWSLETTER_ALLOWED_SENDERS", [])
+
+    if not user or not password:
+        return {"checked": False, "label": target_label, "newsletters": []}
+
+    since_str = (
+        timezone.now().date() - timedelta(days=max(0, int(since_days)))
+    ).strftime("%d-%b-%Y")
+    criteria = f'(SINCE "{since_str}"' + (" UNSEEN)" if unseen_only else ")")
+
+    newsletters = []
+    imap = imaplib.IMAP4_SSL("imap.gmail.com", 993)
+    try:
+        imap.login(user, password)
+        quoted_label = f'"{target_label}"'
+        if imap.select(quoted_label, readonly=not mark_seen)[0] != "OK":
+            logger.warning("Gmail label %s not found", target_label)
+            return {
+                "checked": True,
+                "label": target_label,
+                "error": f"label '{target_label}' not found",
+                "newsletters": [],
+            }
+        status, data = imap.search(None, criteria)
+        msg_ids = data[0].split() if status == "OK" and data and data[0] else []
+        for msg_id in reversed(msg_ids[-max(1, int(limit)) :]):
+            fetched, msg_data = imap.fetch(msg_id, "(RFC822)")
+            raw = next(
+                (i[1] for i in msg_data or [] if isinstance(i, tuple) and len(i) >= 2),
+                None,
+            )
+            if fetched != "OK" or not raw:
+                continue
+            msg = email.message_from_bytes(raw)
+            parsed = parse_newsletter_email(msg)
+            if not _sender_allowed(parsed["sender_email"], allowlist):
+                continue
+            if not parsed["body"]:
+                continue
+            newsletters.append(parsed)
+            if mark_seen:
+                imap.store(msg_id, "+FLAGS", "\\Seen")
+    finally:
+        try:
+            imap.logout()
+        except Exception:
+            pass
+
+    return {"checked": True, "label": target_label, "newsletters": newsletters}
