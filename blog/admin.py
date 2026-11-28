@@ -392,6 +392,7 @@ class DigestAdmin(admin.ModelAdmin):
         "external_id",
         "slug",
         "body_md",
+        "payload_json",
         "source_url",
         "tags",
         "status",

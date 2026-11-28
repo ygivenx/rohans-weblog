@@ -1,12 +1,62 @@
-/* Motion layer for digests. Pure progressive enhancement: hidden/animated
-   states are opted in by digest_motion.js, so the page reads normally without
-   JS, in print, and under prefers-reduced-motion. Uses shared tokens from site.css. */
+/* ==========================================================================
+   The Morning Digest — Archival Magazine Editorial System & Motion Layer
+   Built on site.css Klimt "Church in Cassone" tokens (Light Vellum & Dark Dusk).
+   Pure progressive enhancement: reads cleanly without JS, in print, and under
+   prefers-reduced-motion.
+   ========================================================================== */
 
 :root {
     --dg-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+    /* Section accent palettes — Light (Vellum) */
+    --sec-ai: #2c5d7c;
+    --sec-ai-tint: rgba(44, 93, 124, 0.065);
+    --sec-fin: #1f5c3a;
+    --sec-fin-tint: rgba(31, 92, 58, 0.065);
+    --sec-pol: #9a2c2e;
+    --sec-pol-tint: rgba(154, 44, 46, 0.06);
+    --sec-sci: #116b68;
+    --sec-sci-tint: rgba(17, 107, 104, 0.065);
+    --sec-self: #966414;
+    --sec-self-tint: rgba(150, 100, 20, 0.07);
 }
 
-/* Reading progress */
+:root[data-theme="dark"] {
+    --sec-ai: #7db4d6;
+    --sec-ai-tint: rgba(125, 180, 214, 0.11);
+    --sec-fin: #7dc497;
+    --sec-fin-tint: rgba(125, 196, 151, 0.11);
+    --sec-pol: #ea8e84;
+    --sec-pol-tint: rgba(234, 142, 132, 0.11);
+    --sec-sci: #6ec9c2;
+    --sec-sci-tint: rgba(110, 201, 194, 0.11);
+    --sec-self: #dcb867;
+    --sec-self-tint: rgba(220, 184, 103, 0.11);
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+        --sec-ai: #7db4d6;
+        --sec-ai-tint: rgba(125, 180, 214, 0.11);
+        --sec-fin: #7dc497;
+        --sec-fin-tint: rgba(125, 196, 151, 0.11);
+        --sec-pol: #ea8e84;
+        --sec-pol-tint: rgba(234, 142, 132, 0.11);
+        --sec-sci: #6ec9c2;
+        --sec-sci-tint: rgba(110, 201, 194, 0.11);
+        --sec-self: #dcb867;
+        --sec-self-tint: rgba(220, 184, 103, 0.11);
+    }
+}
+
+.dg-theme-default { --sec-accent: var(--primary); --sec-tint: var(--gold-soft); }
+.dg-theme-ai { --sec-accent: var(--sec-ai); --sec-tint: var(--sec-ai-tint); }
+.dg-theme-finance { --sec-accent: var(--sec-fin); --sec-tint: var(--sec-fin-tint); }
+.dg-theme-politics { --sec-accent: var(--sec-pol); --sec-tint: var(--sec-pol-tint); }
+.dg-theme-science { --sec-accent: var(--sec-sci); --sec-tint: var(--sec-sci-tint); }
+.dg-theme-self-help { --sec-accent: var(--sec-self); --sec-tint: var(--sec-self-tint); }
+
+/* ---------- Reading Progress ---------- */
 .dg-progress {
     position: fixed;
     inset: 0 0 auto 0;
@@ -14,7 +64,7 @@
     background: var(--primary);
     transform: scaleX(0);
     transform-origin: 0 50%;
-    z-index: 50;
+    z-index: 95;
     pointer-events: none;
 }
 
@@ -29,7 +79,910 @@
     }
 }
 
-/* Ticker tape */
+/* ---------- Utility primitives ---------- */
+.dg-dot {
+    color: var(--faint-foreground);
+    margin: 0 0.3em;
+}
+
+.dg-eyebrow {
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--subtle-foreground);
+    margin-bottom: 12px;
+}
+
+/* ---------- Magazine Masthead ---------- */
+.dg-masthead {
+    border-top: 3px solid var(--ink);
+    border-bottom: 1px solid var(--border);
+    padding: 20px 0 22px;
+    margin-bottom: 20px;
+}
+
+.dg-dateline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    font-family: var(--font-sans);
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--subtle-foreground);
+    margin-bottom: 12px;
+}
+
+.dg-dateline a {
+    color: var(--gold);
+    text-decoration: none;
+}
+
+.dg-dateline a:hover {
+    text-decoration: underline;
+}
+
+.dg-magazine h1.dg-edition-headline {
+    font-family: var(--font-serif);
+    font-size: clamp(1.75rem, 4.4vw, 2.45rem);
+    font-weight: 500;
+    font-variation-settings: "SOFT" 35, "WONK" 0;
+    letter-spacing: -0.024em;
+    line-height: 1.14;
+    color: var(--foreground);
+    text-wrap: balance;
+    margin: 0 0 14px;
+}
+
+.dg-standfirst {
+    font-family: var(--font-serif);
+    font-size: clamp(1.04rem, 2.4vw, 1.16rem);
+    line-height: 1.58;
+    color: var(--muted-foreground);
+    max-width: 62ch;
+    margin: 0;
+    text-wrap: pretty;
+}
+
+.dg-tags {
+    margin-top: 14px;
+    line-height: 1.5;
+}
+
+/* ---------- Market Snapshot Strip ---------- */
+.dg-market-strip {
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 0 11px;
+    margin: 0 0 24px;
+}
+
+.dg-market-label {
+    font-family: var(--font-sans);
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--subtle-foreground);
+    margin-bottom: 6px;
+}
+
+.dg-market-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
+}
+
+.dg-market-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    white-space: nowrap;
+}
+
+.dg-market-name {
+    color: var(--subtle-foreground);
+}
+
+.dg-market-val {
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+.dg-market-chg.is-up { color: var(--positive); }
+.dg-market-chg.is-down { color: var(--negative); }
+
+/* ---------- Weekly Masterpiece Art Plate ---------- */
+.dg-art-plate {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 18px;
+    align-items: center;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 16px;
+    margin: 22px 0 28px;
+    box-shadow: var(--shadow-plate);
+}
+
+@media (min-width: 620px) {
+    .dg-art-plate {
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+        gap: 22px;
+        padding: 18px;
+    }
+    .dg-art-plate.dg-art-landscape {
+        grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
+    }
+}
+
+.dg-art-frame {
+    background: var(--muted);
+    border: 1px solid var(--border-soft);
+    padding: 7px;
+    border-radius: 2px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.dg-art-trigger {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: zoom-in;
+    line-height: 0;
+}
+
+.dg-art-trigger img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 360px;
+    object-fit: contain;
+    margin: 0;
+    padding: 0;
+    border: none;
+    box-shadow: none;
+    transition: transform 0.28s var(--dg-ease);
+}
+
+.dg-art-trigger:hover img {
+    transform: scale(1.012);
+}
+
+.dg-art-placard {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.dg-art-kicker {
+    font-family: var(--font-sans);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--gold);
+}
+
+.dg-art-placard h2.dg-art-title {
+    font-family: var(--font-serif);
+    font-size: 1.26rem;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    line-height: 1.24;
+    color: var(--foreground);
+    margin: 2px 0 0;
+}
+
+.dg-art-year {
+    font-style: normal;
+    font-weight: 400;
+    color: var(--muted-foreground);
+}
+
+.dg-art-artist {
+    font-family: var(--font-sans);
+    font-size: 0.94rem;
+    color: var(--foreground);
+    margin: 0;
+}
+
+.dg-art-dates {
+    color: var(--subtle-foreground);
+    font-size: 0.86rem;
+}
+
+.dg-art-meta {
+    font-family: var(--font-sans);
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--subtle-foreground);
+    margin: 0;
+}
+
+.dg-art-note {
+    font-family: var(--font-sans);
+    font-size: 0.88rem;
+    line-height: 1.58;
+    color: var(--muted-foreground);
+    margin: 6px 0 2px;
+    text-wrap: pretty;
+}
+
+.dg-art-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 8px;
+    margin-top: 4px;
+    border-top: 1px solid var(--border-soft);
+    font-size: 0.74rem;
+}
+
+.dg-art-license {
+    font-family: var(--font-mono);
+    color: var(--faint-foreground);
+    letter-spacing: 0.03em;
+}
+
+.dg-art-zoom-link {
+    background: transparent;
+    border: none;
+    padding: 2px 0;
+    font-family: var(--font-sans);
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--primary);
+    cursor: pointer;
+}
+
+.dg-art-zoom-link:hover {
+    color: var(--primary-hover);
+    text-decoration: underline;
+}
+
+/* Native full-canvas artwork dialog */
+.dg-art-dialog {
+    margin: auto;
+    padding: 0;
+    max-width: min(92vw, 940px);
+    max-height: 92vh;
+    background: var(--card);
+    color: var(--foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+}
+
+.dg-art-dialog::backdrop {
+    background: rgba(14, 20, 19, 0.8);
+    backdrop-filter: blur(4px);
+}
+
+.dg-art-dialog-inner {
+    display: flex;
+    flex-direction: column;
+    padding: 16px 18px 18px;
+    gap: 12px;
+}
+
+.dg-art-dialog-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    font-family: var(--font-serif);
+    font-size: 1rem;
+}
+
+.dg-art-dialog-close {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--foreground);
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.dg-art-dialog-close:hover {
+    border-color: var(--gold-hairline);
+}
+
+.dg-art-dialog-inner img {
+    display: block;
+    max-width: 100%;
+    max-height: 74vh;
+    width: auto;
+    height: auto;
+    margin: 0 auto;
+    object-fit: contain;
+}
+
+.dg-art-dialog-caption {
+    font-family: var(--font-sans);
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: var(--muted-foreground);
+    text-align: center;
+    margin: 0;
+}
+
+/* ---------- Top Stories Jump Strip ---------- */
+.dg-topstories {
+    margin: 28px 0 8px;
+}
+
+.dg-ts-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+}
+
+@media (min-width: 640px) {
+    .dg-ts-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+.dg-ts-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px 15px 15px;
+    background: var(--card);
+    border: 1px solid var(--border-soft);
+    border-top: 3px solid var(--sec-accent);
+    border-radius: var(--radius-sm);
+    text-decoration: none;
+    color: var(--foreground);
+    transition: border-color 0.18s ease, transform 0.18s var(--dg-ease), box-shadow 0.18s ease;
+}
+
+.dg-ts-card:hover {
+    border-color: var(--border);
+    border-top-color: var(--sec-accent);
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-plate);
+    text-decoration: none;
+}
+
+.dg-ts-kicker {
+    font-family: var(--font-sans);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--sec-accent);
+}
+
+.dg-ts-card h2.dg-ts-title {
+    font-family: var(--font-serif);
+    font-size: 1.05rem;
+    font-weight: 500;
+    line-height: 1.26;
+    letter-spacing: -0.015em;
+    color: var(--foreground);
+    margin: 0;
+}
+
+.dg-ts-blurb {
+    font-family: var(--font-sans);
+    font-size: 0.83rem;
+    line-height: 1.5;
+    color: var(--muted-foreground);
+    margin: 0;
+}
+
+/* ---------- Sections ---------- */
+.dg-section {
+    margin-top: 50px;
+}
+
+.dg-sec-head {
+    border-top: 3px solid var(--sec-accent);
+    padding-top: 14px;
+    margin-bottom: 8px;
+}
+
+.dg-sec-kicker {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--sec-accent);
+}
+
+.dg-sec-head h2.dg-sec-title {
+    font-family: var(--font-serif);
+    font-size: clamp(1.7rem, 4vw, 2.05rem);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.12;
+    color: var(--foreground);
+    margin: 4px 0 4px;
+}
+
+.dg-sec-dek {
+    font-family: var(--font-serif);
+    font-style: italic;
+    font-size: 1rem;
+    line-height: 1.48;
+    color: var(--muted-foreground);
+    margin: 0 0 8px;
+    max-width: 62ch;
+}
+
+/* ---------- Stories ---------- */
+.dg-story {
+    border-top: 1px solid var(--border-soft);
+    padding: 26px 0 6px;
+    margin-top: 22px;
+    scroll-margin-top: 24px;
+}
+
+.dg-story:first-of-type {
+    border-top: none;
+    padding-top: 14px;
+    margin-top: 4px;
+}
+
+.dg-story-kicker {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    font-family: var(--font-sans);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--sec-accent);
+    margin-bottom: 8px;
+}
+
+.dg-short-badge {
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    color: var(--subtle-foreground);
+    background: var(--secondary);
+    border: 1px solid var(--border-soft);
+    padding: 1px 6px;
+    border-radius: 2px;
+}
+
+.dg-story h3.dg-story-title {
+    font-family: var(--font-serif);
+    font-size: clamp(1.36rem, 3.3vw, 1.62rem);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    color: var(--foreground);
+    text-wrap: balance;
+    margin: 0 0 8px;
+}
+
+.dg-story.dg-depth-brief h3.dg-story-title {
+    font-size: clamp(1.16rem, 2.8vw, 1.32rem);
+    margin-bottom: 8px;
+}
+
+.dg-story h3.dg-story-title a {
+    color: var(--foreground);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--sec-accent) 42%, transparent);
+    text-underline-offset: 4px;
+    text-decoration-thickness: 1.5px;
+}
+
+.dg-story h3.dg-story-title a:hover {
+    color: var(--sec-accent);
+    text-decoration-color: var(--sec-accent);
+}
+
+.dg-story-dek {
+    font-family: var(--font-serif);
+    font-style: italic;
+    font-size: 1.05rem;
+    line-height: 1.48;
+    color: var(--muted-foreground);
+    max-width: 62ch;
+    margin: 0 0 14px;
+}
+
+.dg-story-body {
+    max-width: 64ch;
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.74;
+    color: var(--foreground);
+}
+
+.dg-story-body p {
+    margin: 0 0 1.02em;
+    text-wrap: pretty;
+}
+
+.dg-story-body p:last-child {
+    margin-bottom: 0;
+}
+
+/* ---------- Pull Quote ---------- */
+.dg-pullquote {
+    margin: 22px 0;
+    padding: 4px 0 4px 18px;
+    border-left: 3px solid var(--sec-accent);
+    max-width: 60ch;
+}
+
+.dg-pullquote p {
+    font-family: var(--font-serif);
+    font-style: italic;
+    font-size: clamp(1.12rem, 2.8vw, 1.28rem);
+    line-height: 1.42;
+    color: var(--foreground);
+    margin: 0;
+}
+
+.dg-pullquote cite {
+    display: block;
+    margin-top: 7px;
+    font-style: normal;
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--subtle-foreground);
+}
+
+/* ---------- Data Comparison Chart ---------- */
+.dg-chart {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 16px 18px 14px;
+    margin: 20px 0 4px;
+    max-width: 64ch;
+}
+
+.dg-chart-title {
+    font-family: var(--font-sans);
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--foreground);
+    line-height: 1.35;
+}
+
+.dg-chart-sub {
+    font-size: 0.82rem;
+    color: var(--muted-foreground);
+    line-height: 1.48;
+    margin: 3px 0 14px;
+}
+
+.dg-chart-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+}
+
+.dg-bar-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    margin-bottom: 5px;
+    font-size: 0.84rem;
+}
+
+.dg-bar-label {
+    color: var(--foreground);
+    font-weight: 500;
+}
+
+.dg-bar-val {
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--foreground);
+    white-space: nowrap;
+}
+
+.dg-bar-row.is-highlight .dg-bar-val {
+    color: var(--sec-accent);
+}
+
+.dg-bar-track {
+    height: 10px;
+    width: 100%;
+    background: var(--muted);
+    border-radius: 2px;
+    overflow: hidden;
+}
+
+.dg-bar-fill {
+    height: 100%;
+    background: var(--subtle-foreground);
+    border-radius: 2px;
+    opacity: 0.55;
+}
+
+.dg-bar-row.is-highlight .dg-bar-fill {
+    background: var(--sec-accent);
+    opacity: 1;
+}
+
+.dg-chart-src {
+    font-family: var(--font-mono);
+    font-size: 0.71rem;
+    color: var(--subtle-foreground);
+    margin-top: 12px;
+    line-height: 1.45;
+}
+
+/* ---------- Why It Matters ---------- */
+.dg-why {
+    background: var(--sec-tint);
+    border: 1px solid var(--border-soft);
+    border-left: 3px solid var(--sec-accent);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    padding: 13px 16px 13px 15px;
+    margin: 18px 0 0;
+    max-width: 64ch;
+}
+
+.dg-depth-brief .dg-why {
+    padding: 10px 14px;
+    margin-top: 14px;
+}
+
+.dg-why-label {
+    display: block;
+    font-family: var(--font-sans);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--sec-accent);
+    margin-bottom: 5px;
+}
+
+.dg-why p {
+    font-family: var(--font-sans);
+    font-size: 0.94rem;
+    line-height: 1.62;
+    color: var(--foreground);
+    margin: 0;
+    text-wrap: pretty;
+}
+
+/* ---------- Source Attribution Line ---------- */
+.dg-sources {
+    margin: 13px 0 0;
+    font-family: var(--font-sans);
+    font-size: 0.78rem;
+    line-height: 1.7;
+    color: var(--subtle-foreground);
+    max-width: 64ch;
+}
+
+.dg-src-label {
+    font-weight: 700;
+    font-size: 0.68rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+    margin-right: 6px;
+}
+
+.dg-sources a {
+    color: var(--muted-foreground);
+    text-decoration: underline;
+    text-decoration-color: var(--border);
+    text-underline-offset: 2px;
+}
+
+.dg-sources a:hover {
+    color: var(--sec-accent);
+    text-decoration-color: var(--sec-accent);
+}
+
+/* ---------- Go Deeper Accordion ---------- */
+.dg-deeper {
+    margin: 14px 0 4px;
+    max-width: 64ch;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+    background: var(--muted);
+    overflow: hidden;
+}
+
+.dg-deeper > summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 42px;
+    padding: 8px 14px;
+    font-family: var(--font-sans);
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--sec-accent);
+    user-select: none;
+}
+
+.dg-deeper > summary::-webkit-details-marker {
+    display: none;
+}
+
+.dg-plus {
+    font-family: var(--font-mono);
+    font-size: 1.05rem;
+    font-weight: 500;
+    line-height: 1;
+    transition: transform 0.2s var(--dg-ease);
+}
+
+.dg-deeper[open] .dg-plus {
+    transform: rotate(45deg);
+}
+
+.dg-deeper-body {
+    padding: 4px 16px 15px;
+    border-top: 1px dashed var(--border);
+}
+
+.dg-deeper-body p {
+    font-family: var(--font-sans);
+    font-size: 0.93rem;
+    line-height: 1.66;
+    color: var(--muted-foreground);
+    margin: 10px 0 0;
+    text-wrap: pretty;
+}
+
+/* ---------- Also in This Morning's Inbox ---------- */
+.dg-inbox {
+    margin-top: 52px;
+    border-top: 2px solid var(--ink);
+    padding-top: 16px;
+}
+
+.dg-inbox h2.dg-inbox-title {
+    font-family: var(--font-serif);
+    font-size: 1.4rem;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    margin: 0 0 12px;
+    color: var(--foreground);
+}
+
+.dg-inbox-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.dg-inbox-item {
+    border-top: 1px solid var(--border-soft);
+}
+
+.dg-inbox-item:last-child {
+    border-bottom: 1px solid var(--border-soft);
+}
+
+.dg-inbox-item a,
+.dg-inbox-plain {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 10px;
+    padding: 10px 2px;
+    text-decoration: none;
+    color: var(--foreground);
+}
+
+.dg-inbox-item a:hover .dg-inbox-subj {
+    color: var(--primary);
+    text-decoration: underline;
+}
+
+.dg-inbox-sender {
+    font-family: var(--font-sans);
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--foreground);
+    white-space: nowrap;
+}
+
+.dg-inbox-subj {
+    font-family: var(--font-serif);
+    font-style: italic;
+    font-size: 0.94rem;
+    color: var(--muted-foreground);
+    flex: 1 1 240px;
+}
+
+.dg-inbox-open {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--subtle-foreground);
+}
+
+/* ---------- The Through-line Closing Box ---------- */
+.dg-throughline {
+    background: #1a2623;
+    color: #f4f1e8;
+    border: 1px solid color-mix(in srgb, var(--gold-hairline) 45%, transparent);
+    border-radius: var(--radius-sm);
+    margin-top: 48px;
+    padding: 26px 24px 24px;
+}
+
+.dg-throughline h2 {
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: #d4bc6a;
+    margin: 0 0 12px;
+}
+
+.dg-throughline p {
+    font-family: var(--font-serif);
+    font-size: clamp(1.04rem, 2.5vw, 1.16rem);
+    line-height: 1.64;
+    color: #f4f1e8;
+    margin: 0;
+    text-wrap: pretty;
+}
+
+/* ---------- Edition Colophon ---------- */
+.dg-colophon {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 22px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-soft);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    line-height: 1.6;
+    color: var(--subtle-foreground);
+}
+
+.dg-colophon-art {
+    color: var(--faint-foreground);
+}
+
+/* ---------- Legacy Markdown Digest Motion Support ---------- */
 .dg-ticker {
     margin: 18px 0;
     border-block: 1px solid var(--border);
@@ -90,8 +1043,8 @@
 /* Scroll reveal */
 .dg-reveal {
     opacity: 0;
-    transform: translateY(14px);
-    transition: opacity 0.6s var(--dg-ease), transform 0.6s var(--dg-ease);
+    transform: translateY(12px);
+    transition: opacity 0.55s var(--dg-ease), transform 0.55s var(--dg-ease);
 }
 
 .dg-reveal.dg-in {
@@ -99,46 +1052,21 @@
     transform: none;
 }
 
-/* Section heading underline draws in */
-.content h2.dg-reveal::after {
-    transform: scaleX(0);
-    transform-origin: 0 50%;
-    transition: transform 0.7s var(--dg-ease) 0.15s;
-}
-
-.content h2.dg-reveal.dg-in::after {
-    transform: scaleX(1);
-}
-
-/* "Why it matters" accent bar draws down the quote */
-.content blockquote.dg-reveal {
-    position: relative;
-}
-
-.content blockquote.dg-reveal::before {
-    content: "";
-    position: absolute;
-    left: -3px;
-    top: 0;
-    bottom: 0;
-    width: 3px;
-    background: var(--primary);
-    transform: scaleY(0);
-    transform-origin: 50% 0;
-    transition: transform 0.8s var(--dg-ease) 0.2s;
-}
-
-.content blockquote.dg-reveal.dg-in::before {
-    transform: scaleY(1);
-}
-
-/* "Go deeper" disclosure */
 .content details {
     overflow: hidden;
 }
 
 .content details > summary {
     cursor: pointer;
+}
+
+@media (max-width: 600px) {
+    .dg-throughline {
+        padding: 20px 18px;
+    }
+    .dg-chart {
+        padding: 14px;
+    }
 }
 
 @media (prefers-reduced-motion: reduce), print {
@@ -159,11 +1087,28 @@
         -webkit-mask-image: none;
         mask-image: none;
     }
+    .dg-plus,
+    .dg-art-trigger img {
+        transition: none;
+    }
 }
 
 @media print {
     .dg-reveal {
         opacity: 1 !important;
         transform: none !important;
+    }
+    .dg-art-zoom-link,
+    .dg-art-dialog {
+        display: none !important;
+    }
+    .dg-throughline {
+        background: transparent;
+        color: #111111;
+        border: 1px solid #333333;
+    }
+    .dg-throughline h2,
+    .dg-throughline p {
+        color: #111111;
     }
 }

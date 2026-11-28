@@ -350,6 +350,11 @@ class Digest(models.Model):
     slug = models.SlugField(max_length=120, blank=True)
     digest_date = models.DateField(db_index=True)
     body_md = models.TextField(help_text="Markdown content")
+    payload_json = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Structured editorial payload for magazine-grade digest rendering",
+    )
     source_url = models.URLField(blank=True)
     status = models.CharField(
         max_length=12, choices=STATUS_CHOICES, default=STATUS_DRAFT, db_index=True

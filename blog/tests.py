@@ -794,3 +794,275 @@ class MonetizationTests(TestCase):
         self.assertIn("intro", prepared)
         self.assertIn("## Key Finding 42%", prepared)
         self.assertIn("conclusion", prepared)
+
+    def test_weekly_art_gallery_rotation_and_assets_exist(self):
+        from pathlib import Path
+        from .art_gallery import ARTWORK_CATALOG, get_featured_artwork
+
+        static_root = Path(__file__).resolve().parent / "static"
+        for item in ARTWORK_CATALOG:
+            self.assertTrue(item["artist"])
+            self.assertTrue(item["title"])
+            self.assertTrue(item["year"])
+            self.assertTrue(item["collection"])
+            self.assertTrue(
+                (static_root / item["static_path"]).exists(),
+                f"Missing plate file: {item['static_path']}",
+            )
+
+        w1 = get_featured_artwork("2026-11-28")
+        self.assertEqual(w1["artist"], "Gustav Klimt")
+        self.assertIn("Church in Cassone", w1["title"])
+        self.assertEqual(w1["week_in_residency"], 1)
+
+        w2 = get_featured_artwork("2026-12-05")
+        self.assertEqual(w2["artist"], "Gustav Klimt")
+        self.assertIn("The Kiss", w2["title"])
+        self.assertEqual(w2["week_in_residency"], 2)
+
+        w5 = get_featured_artwork("2026-12-26")
+        self.assertEqual(w5["artist"], "Claude Monet")
+        self.assertEqual(w5["week_in_residency"], 1)
+
+    def test_tracking_url_sanitization_and_editorial_depth_budget(self):
+        from .intake import (
+            clean_body,
+            clean_public_url,
+            is_junk_newsletter_url,
+            is_tracking_redirect_url,
+        )
+        from .morning_digest import (
+            Candidate,
+            OPENAI_DIGEST_SCHEMA,
+            enforce_grounded_urls,
+            select_candidates_with_runner_ups,
+        )
+
+        # OpenAI strict JSON schema invariant: every object has additionalProperties=False and all props required
+        def check_strict(node):
+            if isinstance(node, dict):
+                if node.get("type") == "object":
+                    self.assertIs(node.get("additionalProperties"), False)
+                    props = set((node.get("properties") or {}).keys())
+                    req = set(node.get("required") or [])
+                    self.assertEqual(props, req)
+                for v in node.values():
+                    check_strict(v)
+            elif isinstance(node, list):
+                for v in node:
+                    check_strict(v)
+
+        check_strict(OPENAI_DIGEST_SCHEMA)
+
+        sub_redir = "https://substack.com/redirect/abc-123?j=eyJ1IjoiMW5pcjkifQ.sig"
+        self.assertTrue(is_tracking_redirect_url(sub_redir))
+        self.assertNotIn("substack.com/redirect", clean_body(f"Read {sub_redir} now"))
+        self.assertTrue(is_junk_newsletter_url("https://example.com/unsubscribe?id=1"))
+        self.assertEqual(
+            clean_public_url("https://example.com/p/essay?utm_source=x&j=secret&id=42"),
+            "https://example.com/p/essay?id=42",
+        )
+
+        # Grounding guard strips tracking redirects even if mistakenly passed in allowed_urls
+        payload = {
+            "sections": [
+                {
+                    "heading": "AI",
+                    "items": [
+                        {
+                            "title": "Test",
+                            "url": sub_redir,
+                            "sources": [
+                                {"name": "Substack", "url": sub_redir},
+                                {"name": "Clean", "url": "https://example.com/post"},
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+        grounded = enforce_grounded_urls(
+            payload, [sub_redir, "https://example.com/post"]
+        )
+        item = grounded["sections"][0]["items"][0]
+        self.assertEqual(item["url"], "")
+        self.assertEqual(item["sources"][0]["url"], "")
+        self.assertEqual(item["sources"][1]["url"], "https://example.com/post")
+
+        # Feature budget caps features <= 4 across sections and populates runner-ups
+        cands = []
+        sections = [
+            "ai",
+            "ai",
+            "ai",
+            "finance",
+            "finance",
+            "politics",
+            "politics",
+            "science",
+            "science",
+            "self_help",
+            "ai",
+            "finance",
+        ]
+        for i, sec in enumerate(sections):
+            cands.append(
+                Candidate(
+                    id=f"c{i}",
+                    date="2026-11-28",
+                    sender=f"Pub {i}",
+                    sender_email=f"p{i}@example.com",
+                    subject=f"Story {i}",
+                    body="Substantive content",
+                    links=[f"https://example.com/story-{i}"],
+                    p_signal=0.95 - i * 0.01,
+                    p_novelty=0.90 - i * 0.01,
+                    section=sec,
+                    depth="feature",
+                )
+            )
+        selected, runner_ups = select_candidates_with_runner_ups(cands, max_items=9)
+        self.assertEqual(len(selected), 9)
+        self.assertTrue(len(runner_ups) >= 1)
+        features = [c for c in selected if c.depth == "feature"]
+        briefs = [c for c in selected if c.depth == "brief"]
+        self.assertLessEqual(len(features), 4)
+        self.assertGreaterEqual(len(briefs), 5)
+        self.assertEqual(sum(1 for c in selected if c.is_lead), 1)
+
+    def test_magazine_digest_renders_klimt_plate_charts_and_edition_continuity(self):
+        from datetime import date
+
+        from .intake import submit_digest
+        from .models import Digest, Series
+        from .morning_digest import next_edition_number
+
+        series = Series.objects.create(
+            name="Morning Digest", slug="morning-digest", auto_publish=True
+        )
+        # Seed Nov 27 as Edition No. 58 in body_md to verify sequential continuity -> 59
+        Digest.objects.create(
+            series=series,
+            external_id="2026-11-27",
+            title="Morning Digest — November 27, 2026",
+            digest_date=date(2026, 11, 27),
+            body_md="# Morning Digest — November 27, 2026 (Edition No. 58)\n\nBody.",
+            status=Digest.STATUS_PUBLISHED,
+        )
+        self.assertEqual(next_edition_number("morning-digest", "2026-11-28"), 59)
+
+        digest, created = submit_digest(
+            series=series,
+            title="Morning Digest — November 28, 2026",
+            digest_date="2026-11-28",
+            edition_headline="Trainium3 Challenges Nvidia on Margin and Lean Checks Riemann",
+            edition_number=59,
+            lede="Inference economics are shifting from peak FLOPs to margin per token.",
+            ticker_label="Markets — Fri Nov 27 close",
+            tickers=[
+                {"name": "S&P 500", "value": "7,297.49", "change": "+1.6%"},
+                {"name": "10-Year", "value": "4.94%", "change": "+2.4bp"},
+            ],
+            tags=["ai", "semiconductors"],
+            sections=[
+                {
+                    "heading": "AI",
+                    "dek": "Margin per token beats peak FLOPs.",
+                    "items": [
+                        {
+                            "kicker": "The Lead · Inference Economics",
+                            "depth": "feature",
+                            "is_lead": True,
+                            "title": "Trainium3 Makes Its Case on Margin, Not Peak Compute",
+                            "dek": "AWS's custom silicon leads GB300 on gross margin in agent replays.",
+                            "url": "https://inferencex.semianalysis.com/infx/inference/glm-5-3",
+                            "paragraphs": [
+                                "SemiAnalysis replayed coding-agent sessions at 135 tokens per second per user.",
+                                "Trainium3 with vLLM delivered a 73.5% gross margin against 53% for GB300.",
+                            ],
+                            "pull_quote": {
+                                "text": "Bandwidth per dollar beat raw FP4 FLOPs.",
+                                "attribution": "SemiAnalysis",
+                            },
+                            "why_it_matters": "Inference buyers care about cost per usable token, not peak specs.",
+                            "deep_dive": "Prefill latency remains compute-bound, while decode tracks HBM bandwidth.",
+                            "sources": [
+                                {
+                                    "name": "SemiAnalysis",
+                                    "url": "https://inferencex.semianalysis.com/infx/inference/glm-5-3",
+                                }
+                            ],
+                            "chart": {
+                                "title": "Gross margin at 135 tok/s per user",
+                                "subtitle": "Coding-agent replay under 60% fleet utilization",
+                                "source": "SemiAnalysis",
+                                "bars": [
+                                    {
+                                        "label": "Trainium3 (vLLM)",
+                                        "value": 73.5,
+                                        "display": "73.5%",
+                                        "highlight": True,
+                                    },
+                                    {
+                                        "label": "GB300 (SGLang)",
+                                        "value": 53.0,
+                                        "display": "53.0%",
+                                        "highlight": False,
+                                    },
+                                ],
+                            },
+                        },
+                        {
+                            "kicker": "Model Watch",
+                            "depth": "brief",
+                            "title": "Inkling 2 Mini Quants Fit in 8 GB",
+                            "url": "https://kaitchup.substack.com/p/inkling-2-mini",
+                            "paragraphs": [
+                                "Chimachima Q2_K_XS logged mean KLD of 0.0367 across 192 long-context samples."
+                            ],
+                            "why_it_matters": "Agent reliability is now the deciding bar for 2-bit quants.",
+                            "sources": [
+                                {
+                                    "name": "The Kaitchup",
+                                    "url": "https://kaitchup.substack.com/p/inkling-2-mini",
+                                }
+                            ],
+                        },
+                    ],
+                }
+            ],
+            also_in_inbox=[
+                {
+                    "sender": "Stratechery",
+                    "title": "AI Chips and Margins",
+                    "url": "https://stratechery.com/2026/ai-chips/",
+                }
+            ],
+            through_line="From 73.5% Trainium3 margins to 8 GB quants, efficiency beats brute scale.",
+            source="gmail",
+            strict=True,
+        )
+        self.assertTrue(created)
+        self.assertEqual(digest.payload_json["edition_number"], 59)
+
+        resp = self.client.get(digest.get_absolute_url())
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(
+            resp, "Trainium3 Challenges Nvidia on Margin and Lean Checks Riemann"
+        )
+        self.assertContains(resp, "Edition No. 59")
+        self.assertContains(resp, "Gustav Klimt")
+        self.assertContains(resp, "Church in Cassone (Landscape with Cypresses)")
+        self.assertContains(resp, "Plate of the Week")
+        self.assertContains(resp, "Gross margin at 135 tok/s per user")
+        self.assertContains(resp, "SemiAnalysis")
+        self.assertContains(resp, "Also in this morning")
+        self.assertContains(resp, "The through-line")
+        self.assertNotContains(resp, "substack.com/redirect")
+
+        # Archive listing displays edition_headline
+        series_resp = self.client.get(series.get_absolute_url())
+        self.assertEqual(series_resp.status_code, 200)
+        self.assertContains(
+            series_resp, "Trainium3 Challenges Nvidia on Margin and Lean Checks Riemann"
+        )

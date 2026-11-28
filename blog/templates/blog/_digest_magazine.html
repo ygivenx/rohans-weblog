@@ -1,0 +1,238 @@
+<article class="dg-magazine">
+    <!-- ================= Masthead ================= -->
+    <div class="dg-masthead">
+        <div class="dg-dateline">
+            <a href="{{ digest.series.get_absolute_url }}">{{ digest.series.name }}</a>
+            {% if payload.edition_number %}
+                <span class="dg-dot" aria-hidden="true">&middot;</span>
+                <span>Edition No. {{ payload.edition_number }}</span>
+            {% endif %}
+            <span class="dg-dot" aria-hidden="true">&middot;</span>
+            <time datetime="{{ digest.digest_date|date:'Y-m-d' }}">{{ digest.digest_date|date:"l, F j, Y" }}</time>
+        </div>
+
+        <h1 class="dg-edition-headline">
+            {% if payload.edition_headline %}{{ payload.edition_headline }}{% else %}{{ digest.title }}{% endif %}
+        </h1>
+
+        {% if payload.lede %}
+        <p class="dg-standfirst">{{ payload.lede }}</p>
+        {% endif %}
+
+        {% if digest.tags.all %}
+        <div class="dg-tags">
+            {% for tag in digest.tags.all %}
+                {% if tag.slug != digest.series.slug %}
+                    <a href="{% url 'blog:tag_detail' tag.slug %}" class="tag">{{ tag.name }}</a>
+                {% endif %}
+            {% endfor %}
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- ================= Market Snapshot ================= -->
+    {% if payload.tickers %}
+    <div class="dg-market-strip" role="region" aria-label="{{ payload.ticker_label|default:'Market snapshot' }}">
+        {% if payload.ticker_label %}
+        <div class="dg-market-label">{{ payload.ticker_label }}</div>
+        {% endif %}
+        <div class="dg-market-row">
+            {% for t in payload.tickers %}
+            <span class="dg-market-item">
+                <span class="dg-market-name">{{ t.name }}</span>
+                <strong class="dg-market-val">{{ t.value }}</strong>
+                {% if t.change %}
+                <span class="dg-market-chg{% if t.direction == 'up' %} is-up{% elif t.direction == 'down' %} is-down{% endif %}">{{ t.change }}</span>
+                {% endif %}
+            </span>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- ================= Weekly Real-Artist Masterpiece Plate ================= -->
+    {% include 'blog/_digest_art_plate.html' %}
+
+    <!-- ================= Top Stories Jump Strip ================= -->
+    {% if payload.top_stories %}
+    <nav class="dg-topstories" aria-label="In this edition">
+        <div class="dg-eyebrow">In this edition</div>
+        <div class="dg-ts-grid">
+            {% for card in payload.top_stories %}
+            <a class="dg-ts-card dg-theme-{{ card.theme|default:'default' }}" href="{% if card.anchor %}#{{ card.anchor }}{% else %}#{% endif %}">
+                <span class="dg-ts-kicker">{{ card.section }}</span>
+                <h2 class="dg-ts-title">{{ card.title }}</h2>
+                {% if card.blurb %}<p class="dg-ts-blurb">{{ card.blurb }}</p>{% endif %}
+            </a>
+            {% endfor %}
+        </div>
+    </nav>
+    {% endif %}
+
+    <!-- ================= Sections ================= -->
+    <div class="dg-sections">
+        {% for section in payload.sections %}
+        <section class="dg-section dg-theme-{{ section.theme|default:'default' }}" id="sec-{{ section.slug }}" aria-labelledby="sec-h-{{ section.slug }}">
+            <header class="dg-sec-head">
+                <div class="dg-sec-kicker">Section {{ section.number }}</div>
+                <h2 id="sec-h-{{ section.slug }}" class="dg-sec-title">{{ section.heading }}</h2>
+                {% if section.dek %}
+                <p class="dg-sec-dek">{{ section.dek }}</p>
+                {% endif %}
+            </header>
+
+            {% for item in section.items %}
+            <article class="dg-story dg-depth-{{ item.depth|default:'feature' }}{% if item.is_lead %} is-lead{% endif %}" id="{{ item.anchor }}">
+                <div class="dg-story-kicker">
+                    <span>{{ section.heading }}</span>
+                    {% if item.kicker %}
+                        <span class="dg-dot" aria-hidden="true">&middot;</span>
+                        <span>{{ item.kicker }}</span>
+                    {% endif %}
+                    {% if item.depth == 'brief' %}
+                        <span class="dg-dot" aria-hidden="true">&middot;</span>
+                        <span class="dg-short-badge">Short</span>
+                    {% endif %}
+                </div>
+
+                <h3 class="dg-story-title">
+                    {% if item.url %}
+                        <a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+                    {% else %}
+                        {{ item.title }}
+                    {% endif %}
+                </h3>
+
+                {% if item.dek %}
+                <p class="dg-story-dek">{{ item.dek }}</p>
+                {% endif %}
+
+                <div class="dg-story-body">
+                    {% for para in item.paragraphs %}
+                    <p>{{ para }}</p>
+                    {% endfor %}
+                </div>
+
+                {% if item.pull_quote and item.pull_quote.text %}
+                <blockquote class="dg-pullquote">
+                    <p>&ldquo;{{ item.pull_quote.text }}&rdquo;</p>
+                    {% if item.pull_quote.attribution %}
+                    <cite>&mdash; {{ item.pull_quote.attribution }}</cite>
+                    {% endif %}
+                </blockquote>
+                {% endif %}
+
+                {% if item.chart and item.chart.bars %}
+                <figure class="dg-chart" aria-label="{{ item.chart.title }}">
+                    <div class="dg-chart-title">{{ item.chart.title }}</div>
+                    {% if item.chart.subtitle %}
+                    <div class="dg-chart-sub">{{ item.chart.subtitle }}</div>
+                    {% endif %}
+                    <div class="dg-chart-bars">
+                        {% for bar in item.chart.bars %}
+                        <div class="dg-bar-row{% if bar.highlight %} is-highlight{% endif %}">
+                            <div class="dg-bar-head">
+                                <span class="dg-bar-label">{{ bar.label }}</span>
+                                <span class="dg-bar-val">{{ bar.display }}</span>
+                            </div>
+                            <div class="dg-bar-track" aria-hidden="true">
+                                <div class="dg-bar-fill" style="width: {{ bar.pct }}%;"></div>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% if item.chart.source %}
+                    <figcaption class="dg-chart-src">Source: {{ item.chart.source }}</figcaption>
+                    {% endif %}
+                </figure>
+                {% endif %}
+
+                {% if item.why_it_matters %}
+                <div class="dg-why">
+                    <span class="dg-why-label">Why it matters</span>
+                    <p>{{ item.why_it_matters }}</p>
+                </div>
+                {% endif %}
+
+                {% if item.sources %}
+                <div class="dg-sources">
+                    <span class="dg-src-label">Source</span>
+                    {% for src in item.sources %}
+                        {% if not forloop.first %}<span class="dg-dot" aria-hidden="true">&middot;</span>{% endif %}
+                        {% if src.url %}
+                            <a href="{{ src.url }}" target="_blank" rel="noopener noreferrer">{{ src.name }}</a>
+                        {% else %}
+                            <span>{{ src.name }}</span>
+                        {% endif %}
+                    {% endfor %}
+                </div>
+                {% endif %}
+
+                {% if item.deep_paragraphs %}
+                <details class="dg-deeper">
+                    <summary>
+                        <span class="dg-plus" aria-hidden="true">+</span>
+                        <span>Go deeper</span>
+                    </summary>
+                    <div class="dg-deeper-body">
+                        {% for dp in item.deep_paragraphs %}
+                        <p>{{ dp }}</p>
+                        {% endfor %}
+                    </div>
+                </details>
+                {% endif %}
+            </article>
+            {% endfor %}
+        </section>
+        {% endfor %}
+    </div>
+
+    <!-- ================= Also in this morning's inbox ================= -->
+    {% if payload.also_in_inbox %}
+    <section class="dg-inbox" id="also-in-inbox" aria-labelledby="dg-inbox-h">
+        <div class="dg-eyebrow">Also on the desk</div>
+        <h2 id="dg-inbox-h" class="dg-inbox-title">Also in this morning&rsquo;s inbox</h2>
+        <ul class="dg-inbox-list">
+            {% for row in payload.also_in_inbox %}
+            <li class="dg-inbox-item">
+                {% if row.url %}
+                <a href="{{ row.url }}" target="_blank" rel="noopener noreferrer">
+                    {% if row.sender %}<span class="dg-inbox-sender">{{ row.sender }}</span>{% endif %}
+                    <span class="dg-inbox-subj">{{ row.title }}</span>
+                    <span class="dg-inbox-open">Read &nearr;</span>
+                </a>
+                {% else %}
+                <div class="dg-inbox-plain">
+                    {% if row.sender %}<span class="dg-inbox-sender">{{ row.sender }}</span>{% endif %}
+                    <span class="dg-inbox-subj">{{ row.title }}</span>
+                </div>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+
+    <!-- ================= The Through-line ================= -->
+    {% if payload.through_line %}
+    <aside class="dg-throughline" aria-labelledby="dg-tl-h">
+        <h2 id="dg-tl-h">The through-line</h2>
+        <p>{{ payload.through_line }}</p>
+    </aside>
+    {% endif %}
+
+    <!-- ================= Edition Colophon ================= -->
+    <div class="dg-colophon">
+        <span>
+            {{ digest.series.name }}
+            {% if payload.edition_number %}&middot; Edition No. {{ payload.edition_number }}{% endif %}
+            &middot; {{ digest.digest_date|date:"F j, Y" }}
+            {% if payload.meta.triaged_count %}&middot; {{ payload.meta.triaged_count }} newsletters triaged{% endif %}
+        </span>
+        {% if artwork %}
+        <span class="dg-colophon-art">
+            Weekly plate: &ldquo;{{ artwork.title }}&rdquo; ({{ artwork.year }}) by {{ artwork.artist }} &middot; {{ artwork.license }}
+        </span>
+        {% endif %}
+    </div>
+</article>

@@ -31,8 +31,13 @@ class Command(BaseCommand):
         parser.add_argument(
             "--max-items",
             type=int,
-            default=10,
-            help="Maximum stories to include in the Morning Digest (default: 10).",
+            default=9,
+            help="Maximum stories to include in the Morning Digest (default: 9).",
+        )
+        parser.add_argument(
+            "--no-markets",
+            action="store_true",
+            help="Skip live market snapshot ticker fetch.",
         )
         parser.add_argument(
             "--min-signal",
@@ -77,6 +82,7 @@ class Command(BaseCommand):
                 use_jev=not options["skip_jev"],
                 rescore=options["rescore"],
                 sync_gmail=not options["no_sync"],
+                include_markets=not options["no_markets"],
                 dry_run=options["dry_run"],
                 model=options["model"],
             )
@@ -97,9 +103,13 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"Morning Digest {'created' if result['created'] else 'updated'} "
-                f"(id={result['digest_id']}, status={result['digest_status']}, "
+                f"(id={result['digest_id']}, edition={result.get('edition_number')}, "
+                f"status={result['digest_status']}, "
                 f"new_emails={sync.get('created', 0)}, cached_skipped={sync.get('skipped_cached', 0)}, "
                 f"selected={result['selected']}/{result['candidates']}, "
+                f"runner_ups={result.get('runner_ups', 0)}, tickers={result.get('tickers', 0)}, "
                 f"jev_calls={result['jev_called']})"
             )
         )
+        if result.get("edition_headline"):
+            self.stdout.write(f"Headline: {result['edition_headline']}")

@@ -23,6 +23,7 @@ from django.utils.text import get_valid_filename
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
+from .art_gallery import get_featured_artwork
 from .intake import (
     DEFAULT_SERIES_SLUG,
     INTAKE_JSON_SCHEMA,
@@ -580,8 +581,13 @@ def intake_api(request):
             body=payload.get("body", "") or "",
             items=payload.get("items"),
             sections=payload.get("sections"),
+            edition_headline=payload.get("edition_headline", "") or "",
             lede=payload.get("lede", "") or "",
             tickers=payload.get("tickers"),
+            ticker_label=payload.get("ticker_label", "") or "",
+            top_stories=payload.get("top_stories"),
+            through_line=payload.get("through_line", "") or "",
+            also_in_inbox=payload.get("also_in_inbox"),
             external_id=str(payload.get("external_id", "") or ""),
             tags=payload.get("tags") or [],
             source_url=payload.get("source_url", "") or "",
@@ -654,19 +660,31 @@ def digest_series(request, series_slug):
 
 
 def digest_detail(request, series_slug, slug):
-    """Show one published digest, rendered in the site's own style."""
+    """Show one published digest, rendered in the site's magazine editorial style."""
     digest = get_object_or_404(
         Digest.objects.select_related("series").prefetch_related("tags"),
         series__slug=series_slug,
         slug=slug,
         status=Digest.STATUS_PUBLISHED,
     )
+    payload = (
+        digest.payload_json
+        if isinstance(digest.payload_json, dict) and digest.payload_json.get("sections")
+        else None
+    )
+    artwork = (
+        get_featured_artwork(digest.digest_date)
+        if digest.series.slug == DEFAULT_SERIES_SLUG
+        else None
+    )
     return render(
         request,
         "blog/digest_detail.html",
         {
             "digest": digest,
-            "content_html": render_markdown(digest.body_md),
+            "payload": payload,
+            "artwork": artwork,
+            "content_html": "" if payload else render_markdown(digest.body_md),
             "sponsor": Sponsor.active_for(Sponsor.PLACEMENT_DIGESTS),
             "featured_product": _featured_product(digest.tags.all()),
         },

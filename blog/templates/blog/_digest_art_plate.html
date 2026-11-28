@@ -1,0 +1,66 @@
+{% load static %}
+{% if artwork %}
+<figure class="dg-art-plate dg-art-{{ artwork.orientation }}" aria-labelledby="dg-art-title">
+    <div class="dg-art-frame">
+        <button
+            type="button"
+            class="dg-art-trigger"
+            data-art-open
+            aria-label="Inspect full painting: {{ artwork.title }} by {{ artwork.artist }}"
+        >
+            <img
+                src="{% static artwork.static_path %}"
+                width="{{ artwork.width }}"
+                height="{{ artwork.height }}"
+                alt="{{ artwork.title }} ({{ artwork.year }}) by {{ artwork.artist }} — {{ artwork.medium }}"
+                loading="eager"
+                decoding="async"
+            >
+        </button>
+    </div>
+    <figcaption class="dg-art-placard">
+        <div class="dg-art-kicker">
+            Plate of the Week &middot; Artist in Residence &middot; Week {{ artwork.week_in_residency }} of 4
+        </div>
+        <h2 id="dg-art-title" class="dg-art-title">
+            <em>{{ artwork.title }}</em><span class="dg-art-year">, {{ artwork.year }}</span>
+        </h2>
+        <p class="dg-art-artist">
+            <strong>{{ artwork.artist }}</strong> <span class="dg-art-dates">({{ artwork.artist_dates }})</span>
+        </p>
+        <p class="dg-art-meta">
+            {{ artwork.medium }} &middot; {{ artwork.collection }}
+        </p>
+        <p class="dg-art-note">{{ artwork.note }}</p>
+        <div class="dg-art-foot">
+            <span class="dg-art-license">{{ artwork.license }}</span>
+            <button type="button" class="dg-art-zoom-link" data-art-open>
+                Inspect canvas &nearr;
+            </button>
+        </div>
+    </figcaption>
+</figure>
+
+<dialog class="dg-art-dialog" id="dg-art-dialog" aria-labelledby="dg-art-dialog-title">
+    <div class="dg-art-dialog-inner">
+        <div class="dg-art-dialog-bar">
+            <span id="dg-art-dialog-title">
+                <em>{{ artwork.title }}</em> ({{ artwork.year }}) &mdash; {{ artwork.artist }}
+            </span>
+            <button type="button" class="dg-art-dialog-close" data-art-close aria-label="Close full painting">
+                &times;
+            </button>
+        </div>
+        <img
+            src="{% static artwork.static_path %}"
+            width="{{ artwork.width }}"
+            height="{{ artwork.height }}"
+            alt="{{ artwork.title }} ({{ artwork.year }}) by {{ artwork.artist }}"
+        >
+        <p class="dg-art-dialog-caption">
+            <strong>{{ artwork.artist }}</strong> ({{ artwork.artist_dates }}), <em>{{ artwork.title }}</em>, {{ artwork.year }}.
+            {{ artwork.medium }}. {{ artwork.collection }}. ({{ artwork.license }})
+        </p>
+    </div>
+</dialog>
+{% endif %}

@@ -1,6 +1,8 @@
 (() => {
+    const magazine = document.querySelector('article.dg-magazine');
     const content = document.querySelector('article .content');
-    if (!content) return;
+    const root = magazine || content;
+    if (!root) return;
 
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const el = (tag, cls, text) => {
@@ -10,8 +12,29 @@
         return node;
     };
 
-    /* ---- Ticker tape: upgrade the "Ticker (...):" paragraph ---- */
+    /* ---- Weekly Art Plate full-canvas modal ---- */
+    const buildArtLightbox = () => {
+        const dialog = document.getElementById('dg-art-dialog');
+        if (!dialog || typeof dialog.showModal !== 'function') return;
+
+        document.querySelectorAll('[data-art-open]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                if (!dialog.open) dialog.showModal();
+            });
+        });
+
+        dialog.querySelectorAll('[data-art-close]').forEach((btn) => {
+            btn.addEventListener('click', () => dialog.close());
+        });
+
+        dialog.addEventListener('click', (ev) => {
+            if (ev.target === dialog) dialog.close();
+        });
+    };
+
+    /* ---- Ticker tape for legacy Markdown digests ---- */
     const buildTicker = () => {
+        if (!content) return;
         const para = [...content.querySelectorAll(':scope > p')].find((p) => {
             const lead = p.firstElementChild;
             return lead?.tagName === 'STRONG' && /^Ticker\b/i.test(lead.textContent);
@@ -29,7 +52,7 @@
         const group = el('div', 'dg-ticker-group');
         for (let text of items) {
             const tick = el('span', 'dg-tick');
-            const m = text.match(/\s*\(?([+\-−]\s?\d[\d.,]*%)\)?$/);
+            const m = text.match(/\s*\(?([+\-−]\s?\d[\d.,]*(?:%|bp))\)?$/i);
             const chg = m ? m[1] : null;
             if (m) text = text.slice(0, m.index).trim();
 
@@ -66,7 +89,7 @@
         }
     };
 
-    /* ---- Reading progress bar (CSS scroll-driven when supported, rAF fallback) ---- */
+    /* ---- Reading progress bar ---- */
     const buildProgress = () => {
         if (reduce) return;
         const bar = el('div', 'dg-progress');
@@ -93,14 +116,16 @@
         paint();
     };
 
-    /* ---- Scroll reveal for elements below the fold (batched reads -> writes) ---- */
+    /* ---- Scroll reveal for elements below the fold ---- */
     const buildReveal = () => {
         if (reduce || !('IntersectionObserver' in window)) return;
 
-        const cutoff = innerHeight * 0.92;
-        const below = [...content.children].filter(
-            (child) => child.getBoundingClientRect().top >= cutoff
-        );
+        const targets = magazine
+            ? [...magazine.querySelectorAll('.dg-story, .dg-inbox, .dg-throughline')]
+            : [...content.children];
+
+        const cutoff = innerHeight * 0.94;
+        const below = targets.filter((node) => node.getBoundingClientRect().top >= cutoff);
         if (!below.length) return;
 
         const io = new IntersectionObserver(
@@ -112,24 +137,24 @@
                     }
                 }
             },
-            { rootMargin: '0px 0px -8% 0px', threshold: 0.01 }
+            { rootMargin: '0px 0px -6% 0px', threshold: 0.01 }
         );
 
-        for (const child of below) {
-            child.classList.add('dg-reveal');
-            io.observe(child);
+        for (const node of below) {
+            node.classList.add('dg-reveal');
+            io.observe(node);
         }
     };
 
-    /* ---- Smooth open/close for <details> via single delegated listener ---- */
+    /* ---- Smooth open/close for <details> ---- */
     const buildDetails = () => {
         if (reduce || !Element.prototype.animate) return;
 
         const anims = new WeakMap();
-        content.addEventListener('click', (ev) => {
+        root.addEventListener('click', (ev) => {
             const summary = ev.target.closest('summary');
             const details = summary?.parentElement;
-            if (!details || details.tagName !== 'DETAILS' || !content.contains(details)) return;
+            if (!details || details.tagName !== 'DETAILS' || !root.contains(details)) return;
             if (ev.target.closest('a')) return;
 
             ev.preventDefault();
@@ -143,7 +168,7 @@
             const end = closing ? summary.offsetHeight : details.offsetHeight;
             const anim = details.animate(
                 { height: [`${start}px`, `${end}px`] },
-                { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+                { duration: 300, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
             );
             const state = { anim, closing };
             anims.set(details, state);
@@ -159,6 +184,7 @@
         });
     };
 
+    buildArtLightbox();
     buildTicker();
     buildProgress();
     buildReveal();

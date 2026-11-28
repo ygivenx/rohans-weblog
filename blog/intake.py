@@ -12,17 +12,23 @@ import email.utils
 import hashlib
 import html as html_lib
 import imaplib
+import ipaddress
 import logging
 import random
 import re
 import secrets
+import socket
 import time
 from datetime import date, datetime, timedelta
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from django.conf import settings
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.text import slugify
 
 from .briefings import _unwrap_gmail_redirect
 from .models import AgentToken, Digest, FeedItem, Series, Tag
@@ -161,10 +167,280 @@ PRIVATE_URL_RES = (
     re.compile(r"https?://mail\.google\.com/[^\s\"'<>)]*", re.IGNORECASE),
     re.compile(r"https?://(?:www\.)?readwise\.io/review/[^\s\"'<>)]*", re.IGNORECASE),
     re.compile(
-        r"https?://[^\s\"'<>)]*[?&](?:authuser|token|unsubscribe|session_id)=[^\s\"'<>)]*",
+        r"https?://(?:www\.)?substack\.com/redirect/[^\s\"'<>)]*",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"https?://[^\s\"'<>)]*[?&](?:authuser|token|unsubscribe|session_id|ck_subscriber_id)=[^\s\"'<>)]*",
         re.IGNORECASE,
     ),
 )
+
+_CLEAN_TRACKING_PARAMS = {
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "utm_term",
+    "utm_content",
+    "utm_id",
+    "ref",
+    "source",
+    "mc_cid",
+    "mc_eid",
+    "fbclid",
+    "gclid",
+    "msclkid",
+    "s",
+    "si",
+    "r",
+    "j",
+    "token",
+    "ck_subscriber_id",
+    "publication_id",
+    "post_id",
+    "isFreemail",
+    "isfreemail",
+    "triedRedirect",
+    "triedredirect",
+    "triedredirect",
+    "utm_reader",
+    "_bhlid",
+    "jwt",
+    "sid",
+}
+
+_JUNK_URL_HOSTS = (
+    "substackcdn.com",
+    "bucketeer-",
+    "fonts.googleapis.com",
+    "fonts.gstatic.com",
+    "cdn.mcauto-images",
+    "gallery.mailchimp.com",
+    "images.beehiiv.com",
+    "media.beehiiv.com",
+    "ci3.googleusercontent.com",
+    "lh3.googleusercontent.com",
+)
+
+_JUNK_URL_SUBSTRINGS = (
+    "/unsubscribe",
+    "unsubscribe=",
+    "/manage-subscription",
+    "/manage_subscription",
+    "/email-preferences",
+    "/preferences",
+    "/app-link",
+    "/sign-in",
+    "/account",
+    "/subscribe?",
+    "/subscribe/",
+    "substack.com/app",
+    "substack.com/profile",
+    "substack.com/chat",
+    "twitter.com/intent/",
+    "x.com/intent/",
+    "facebook.com/sharer",
+    "linkedin.com/share",
+    "action=share",
+    "action=like",
+    "action=comment",
+    "action=restack",
+    "/pixel",
+    "/open?",
+    "/o.gif",
+    "/wf/open",
+)
+
+_TRACKER_HOST_HINTS = (
+    "substack.com",
+    "open.substack.com",
+    "tracking.tldrnewsletter.com",
+    "links.tldrnewsletter.com",
+    "link.mail.beehiiv.com",
+    "links.morningbrew.com",
+    "mandrillapp.com",
+    "sendgrid.net",
+    "list-manage.com",
+    "convertkit-mail",
+    "customeriomail.com",
+    "hubspotlinks.com",
+    "click.convertkit",
+    "clicks.aweber.com",
+    "email.mg.",
+    "r.mail.",
+    "click.",
+    "clicks.",
+    "track.",
+    "links.",
+    "link.",
+    "go.",
+    "t.co",
+    "bit.ly",
+    "buff.ly",
+)
+
+
+def is_junk_newsletter_url(url):
+    """Return True if a URL is newsletter chrome, tracking pixel, share button, or CDN image."""
+    if not url or not url.startswith(("http://", "https://")):
+        return True
+    low = url.lower()
+    if any(tok in low for tok in _JUNK_URL_SUBSTRINGS):
+        return True
+    parts = urlsplit(low)
+    host = parts.netloc
+    if any(h in host for h in _JUNK_URL_HOSTS):
+        return True
+    if parts.path.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico")):
+        return True
+    if host in ("mail.google.com", "readwise.io") and (
+        "/mail/" in parts.path or "/review/" in parts.path
+    ):
+        return True
+    return False
+
+
+def is_tracking_redirect_url(url):
+    """Return True if a URL is a newsletter click-tracker or redirect wrapper."""
+    if not url or not url.startswith(("http://", "https://")):
+        return False
+    parts = urlsplit(url.strip())
+    host = parts.netloc.lower()
+    path = parts.path.lower()
+    if host.endswith("substack.com") and (
+        path.startswith("/redirect/") or path.startswith("/app-link/")
+    ):
+        return True
+    if any(
+        host == h or host.endswith("." + h) or host.startswith(h)
+        for h in _TRACKER_HOST_HINTS
+        if h != "substack.com"
+    ):
+        return True
+    return False
+
+
+def clean_public_url(url):
+    """Strip tracking/subscriber query parameters and fragments while preserving canonical path."""
+    if not url or not url.startswith(("http://", "https://")):
+        return ""
+    parts = urlsplit(url.strip())
+    if not parts.netloc:
+        return ""
+    clean_query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=False)
+        if k.lower() not in _CLEAN_TRACKING_PARAMS and not k.lower().startswith("utm_")
+    ]
+    return urlunsplit(
+        (
+            parts.scheme.lower(),
+            parts.netloc,
+            parts.path or "/",
+            urlencode(clean_query),
+            "",
+        )
+    )
+
+
+def _host_is_public(hostname):
+    """SSRF guard: ensure hostname resolves only to public unicast IP addresses."""
+    if not hostname:
+        return False
+    low = hostname.lower().strip("[]")
+    if low in ("localhost", "localhost.localdomain") or low.endswith(
+        (".local", ".internal")
+    ):
+        return False
+    try:
+        infos = socket.getaddrinfo(low, None, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return False
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            return False
+    return True
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def unwrap_tracking_url(url, *, timeout=6, max_hops=5):
+    """
+    Safely resolve newsletter click-tracker redirects (e.g. substack.com/redirect/...)
+    to their clean canonical public article URL without leaking subscriber JWTs.
+
+    Returns "" if a tracking URL contains subscriber-identifying tokens and fails to
+    resolve to a clean public destination.
+    """
+    raw = (url or "").strip()
+    if not raw.startswith(("http://", "https://")):
+        return ""
+    if not is_tracking_redirect_url(raw):
+        cleaned = clean_public_url(raw)
+        return "" if is_junk_newsletter_url(cleaned) else cleaned
+
+    opener = build_opener(_NoRedirectHandler())
+    current = raw
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (compatible; RohansWeblogDigest/1.0; +https://rohansweblog.com)"
+        ),
+        "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+    }
+
+    for _ in range(max_hops):
+        parts = urlsplit(current)
+        if parts.scheme not in ("http", "https") or not _host_is_public(parts.hostname):
+            return ""
+        location = ""
+        for method in ("HEAD", "GET"):
+            req = Request(current, headers=headers, method=method)
+            try:
+                with opener.open(req, timeout=timeout) as resp:
+                    location = resp.headers.get("Location", "")
+                    break
+            except HTTPError as exc:
+                if exc.code in (301, 302, 303, 307, 308):
+                    location = exc.headers.get("Location", "")
+                    break
+                if method == "HEAD" and exc.code in (400, 403, 405, 501):
+                    continue
+                location = ""
+                break
+            except (URLError, TimeoutError, OSError):
+                location = ""
+                break
+        if not location:
+            break
+        next_url = urljoin(current, location.strip())
+        if next_url == current:
+            break
+        current = next_url
+        if not is_tracking_redirect_url(current):
+            break
+
+    if is_tracking_redirect_url(current):
+        # Never leak subscriber-identifying redirect wrappers (like substack.com/redirect?j=...)
+        return ""
+    cleaned = clean_public_url(current)
+    return "" if is_junk_newsletter_url(cleaned) else cleaned
 
 
 class IntakeError(ValueError):
@@ -228,22 +504,144 @@ def _strip_md_control(text):
     return str(text or "").strip().replace("\r\n", "\n")
 
 
-def sections_to_markdown(sections, *, lede="", tickers=None):
-    """Deterministically compile structured sections/tickers/lede into canonical Markdown."""
+_SECTION_THEME_MAP = {
+    "ai": "ai",
+    "artificial intelligence": "ai",
+    "finance": "finance",
+    "markets": "finance",
+    "economics": "finance",
+    "politics": "politics",
+    "policy": "politics",
+    "self-help": "self-help",
+    "self help": "self-help",
+    "craft": "self-help",
+    "science": "science",
+    "science note": "science",
+    "health": "science",
+}
+
+
+def _section_theme_key(heading):
+    low = (heading or "").strip().lower()
+    if low in _SECTION_THEME_MAP:
+        return _SECTION_THEME_MAP[low]
+    for k, v in _SECTION_THEME_MAP.items():
+        if k in low:
+            return v
+    return "default"
+
+
+def _normalize_chart(chart, field_prefix):
+    if not isinstance(chart, dict):
+        return None
+    raw_bars = chart.get("bars")
+    if not isinstance(raw_bars, list) or len(raw_bars) < 2:
+        return None
+    title = _strip_md_control(chart.get("title", ""))
+    subtitle = _strip_md_control(chart.get("subtitle", ""))
+    source = _strip_md_control(chart.get("source", ""))
+    if not title:
+        return None
+    _reject_disallowed_html(f"{title} {subtitle} {source}", f"{field_prefix}.chart")
+
+    cleaned_bars = []
+    max_val = 0.0
+    for b_idx, bar in enumerate(raw_bars[:6]):
+        if not isinstance(bar, dict):
+            continue
+        label = _strip_md_control(bar.get("label", ""))
+        display = _strip_md_control(bar.get("display", ""))
+        try:
+            value = float(bar.get("value"))
+        except (TypeError, ValueError):
+            continue
+        if not label or value < 0:
+            continue
+        _reject_disallowed_html(
+            f"{label} {display}", f"{field_prefix}.chart.bars[{b_idx}]"
+        )
+        max_val = max(max_val, value)
+        cleaned_bars.append(
+            {
+                "label": label,
+                "value": value,
+                "display": display or f"{value:g}",
+                "highlight": bool(bar.get("highlight")),
+            }
+        )
+    if len(cleaned_bars) < 2 or max_val <= 0:
+        return None
+    for b in cleaned_bars:
+        b["pct"] = round(max(4.0, min(100.0, (b["value"] / max_val) * 100.0)), 1)
+    return {
+        "title": title,
+        "subtitle": subtitle,
+        "source": source,
+        "bars": cleaned_bars,
+    }
+
+
+def _normalize_sources(raw_sources, field_prefix):
+    if not isinstance(raw_sources, list):
+        return []
+    out = []
+    seen = set()
+    for idx, src in enumerate(raw_sources[:6]):
+        if not isinstance(src, dict):
+            continue
+        name = _strip_md_control(src.get("name", ""))
+        if not name:
+            continue
+        _reject_disallowed_html(name, f"{field_prefix}.sources[{idx}].name")
+        url = _strip_md_control(src.get("url", ""))
+        if url:
+            if not re.match(r"^https?://", url, re.IGNORECASE):
+                url = ""
+            elif is_tracking_redirect_url(url) or is_junk_newsletter_url(url):
+                url = ""
+            else:
+                url = clean_public_url(url)
+        key = (name.lower(), url)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"name": name, "url": url})
+    return out
+
+
+def normalize_structured_payload(
+    sections,
+    *,
+    edition_headline="",
+    edition_number=None,
+    lede="",
+    tickers=None,
+    ticker_label="",
+    top_stories=None,
+    through_line="",
+    also_in_inbox=None,
+    meta=None,
+):
+    """Validate and normalize a structured Morning Digest payload for both Markdown & magazine rendering."""
     if not isinstance(sections, list) or not sections:
         raise IntakeError("'sections' must be a non-empty list")
 
-    parts = []
+    headline_text = _strip_md_control(edition_headline)
+    if headline_text:
+        _reject_disallowed_html(headline_text, "edition_headline")
+
     lede_text = _strip_md_control(lede)
     if lede_text:
         _reject_disallowed_html(lede_text, "lede")
-        parts.append(lede_text)
-        parts.append("")
 
+    ticker_lbl = _strip_md_control(ticker_label)
+    if ticker_lbl:
+        _reject_disallowed_html(ticker_lbl, "ticker_label")
+
+    norm_tickers = []
     if tickers:
         if not isinstance(tickers, list):
             raise IntakeError("'tickers' must be a list")
-        ticker_cells = []
         for idx, tick in enumerate(tickers[:20]):
             if (
                 not isinstance(tick, dict)
@@ -255,71 +653,377 @@ def sections_to_markdown(sections, *, lede="", tickers=None):
             val = _strip_md_control(tick["value"])
             chg = _strip_md_control(tick.get("change", ""))
             _reject_disallowed_html(f"{name} {val} {chg}", f"tickers[{idx}]")
-            ticker_cells.append(f"**{name}** {val}" + (f" ({chg})" if chg else ""))
-        if ticker_cells:
-            parts.append(" · ".join(ticker_cells))
-            parts.append("")
+            direction = ""
+            if chg.startswith("+"):
+                direction = "up"
+            elif chg.startswith(("-", "\u2212")):
+                direction = "down"
+            norm_tickers.append(
+                {"name": name, "value": val, "change": chg, "direction": direction}
+            )
+
+    norm_sections = []
+    story_lookup = {}
+    all_items_flat = []
+    used_anchors = set()
 
     for s_idx, section in enumerate(sections):
         if not isinstance(section, dict) or not section.get("heading"):
             raise IntakeError(f"sections[{s_idx}] requires 'heading'")
         heading = _strip_md_control(section["heading"]).lstrip("#").strip()
         _reject_disallowed_html(heading, f"sections[{s_idx}].heading")
+        sec_dek = _strip_md_control(
+            section.get("dek") or section.get("section_dek", "")
+        )
+        if sec_dek:
+            _reject_disallowed_html(sec_dek, f"sections[{s_idx}].dek")
         sec_items = section.get("items")
         if not isinstance(sec_items, list) or not sec_items:
             raise IntakeError(f"sections[{s_idx}].items must be a non-empty list")
 
-        if s_idx > 0:
-            parts.append("---")
-            parts.append("")
-        parts.append(f"## {heading}")
-        parts.append("")
+        sec_slug = slugify(heading) or f"section-{s_idx + 1}"
+        theme = _section_theme_key(heading)
+        norm_items = []
 
         for i_idx, item in enumerate(sec_items):
+            prefix = f"sections[{s_idx}].items[{i_idx}]"
             if not isinstance(item, dict) or not item.get("title"):
-                raise IntakeError(f"sections[{s_idx}].items[{i_idx}] requires 'title'")
+                raise IntakeError(f"{prefix} requires 'title'")
             title = _strip_md_control(item["title"])
-            _reject_disallowed_html(title, f"sections[{s_idx}].items[{i_idx}].title")
+            _reject_disallowed_html(title, f"{prefix}.title")
+
             url = _strip_md_control(item.get("url", ""))
             if url and not re.match(r"^https?://", url, re.IGNORECASE):
-                raise IntakeError(
-                    f"sections[{s_idx}].items[{i_idx}].url must be http(s)"
-                )
-            summary = _strip_md_control(item.get("summary", ""))
-            if not summary:
-                raise IntakeError(
-                    f"sections[{s_idx}].items[{i_idx}] requires 'summary'"
-                )
-            _reject_disallowed_html(
-                summary, f"sections[{s_idx}].items[{i_idx}].summary"
-            )
+                raise IntakeError(f"{prefix}.url must be http(s)")
+            if url and (is_tracking_redirect_url(url) or is_junk_newsletter_url(url)):
+                url = ""
+            elif url:
+                url = clean_public_url(url)
 
-            parts.append(f"### [{title}]({url})" if url else f"### {title}")
-            parts.append("")
-            parts.append(summary)
-            parts.append("")
+            raw_paras = item.get("paragraphs")
+            paragraphs = []
+            if isinstance(raw_paras, list):
+                for p_idx, p in enumerate(raw_paras):
+                    pt = _strip_md_control(p)
+                    if pt:
+                        _reject_disallowed_html(pt, f"{prefix}.paragraphs[{p_idx}]")
+                        paragraphs.append(pt)
+            summary = _strip_md_control(item.get("summary", ""))
+            if summary:
+                _reject_disallowed_html(summary, f"{prefix}.summary")
+                if not paragraphs:
+                    paragraphs = [
+                        p.strip() for p in re.split(r"\n{2,}", summary) if p.strip()
+                    ]
+            if not paragraphs:
+                raise IntakeError(f"{prefix} requires 'summary' or 'paragraphs'")
+            if not summary:
+                summary = "\n\n".join(paragraphs)
+
+            kicker = _strip_md_control(item.get("kicker", ""))
+            if kicker:
+                _reject_disallowed_html(kicker, f"{prefix}.kicker")
+
+            dek = _strip_md_control(item.get("dek", ""))
+            if dek:
+                _reject_disallowed_html(dek, f"{prefix}.dek")
+
+            depth = _strip_md_control(item.get("depth", "")).lower()
+            if depth not in ("feature", "brief"):
+                depth = (
+                    "feature"
+                    if (dek or len(paragraphs) > 1 or item.get("deep_dive"))
+                    else "brief"
+                )
 
             why = _strip_md_control(item.get("why_it_matters", ""))
             if why:
-                _reject_disallowed_html(
-                    why, f"sections[{s_idx}].items[{i_idx}].why_it_matters"
-                )
-                parts.append(f"> **Why it matters:** {why}")
-                parts.append("")
+                _reject_disallowed_html(why, f"{prefix}.why_it_matters")
 
             deep = _strip_md_control(item.get("deep_dive", ""))
             if deep:
-                _reject_disallowed_html(
-                    deep, f"sections[{s_idx}].items[{i_idx}].deep_dive"
+                _reject_disallowed_html(deep, f"{prefix}.deep_dive")
+            deep_paragraphs = [
+                p.strip() for p in re.split(r"\n{2,}", deep) if p.strip()
+            ]
+
+            pull_quote = None
+            raw_pq = item.get("pull_quote")
+            if isinstance(raw_pq, dict):
+                pq_text = _strip_md_control(raw_pq.get("text", "")).strip(
+                    '"\u201c\u201d'
                 )
+                pq_attr = _strip_md_control(raw_pq.get("attribution", ""))
+                if pq_text:
+                    _reject_disallowed_html(
+                        f"{pq_text} {pq_attr}", f"{prefix}.pull_quote"
+                    )
+                    pull_quote = {"text": pq_text, "attribution": pq_attr}
+
+            sources = _normalize_sources(item.get("sources"), prefix)
+            if not url and sources:
+                url = next((s["url"] for s in sources if s.get("url")), "")
+
+            chart = _normalize_chart(item.get("chart"), prefix)
+
+            base_anchor = (
+                slugify(f"{sec_slug}-{title[:48]}") or f"story-{s_idx}-{i_idx}"
+            )
+            anchor = base_anchor
+            n = 2
+            while anchor in used_anchors:
+                anchor = f"{base_anchor}-{n}"
+                n += 1
+            used_anchors.add(anchor)
+
+            entry = {
+                "anchor": anchor,
+                "kicker": kicker,
+                "depth": depth,
+                "is_lead": bool(item.get("is_lead")),
+                "title": title,
+                "dek": dek,
+                "url": url,
+                "summary": summary,
+                "paragraphs": paragraphs,
+                "pull_quote": pull_quote,
+                "why_it_matters": why,
+                "deep_dive": deep,
+                "deep_paragraphs": deep_paragraphs,
+                "sources": sources,
+                "chart": chart,
+                "section_heading": heading,
+                "section_theme": theme,
+            }
+            norm_items.append(entry)
+            story_lookup[title.lower()] = entry
+            all_items_flat.append(entry)
+
+        norm_sections.append(
+            {
+                "number": f"{s_idx + 1:02d}",
+                "slug": sec_slug,
+                "heading": heading,
+                "dek": sec_dek,
+                "theme": theme,
+                "items": norm_items,
+            }
+        )
+
+    # Normalize top_stories jump cards (or auto-derive top 3 across distinct sections)
+    norm_top = []
+    if isinstance(top_stories, list):
+        for idx, card in enumerate(top_stories[:3]):
+            if not isinstance(card, dict) or not card.get("title"):
+                continue
+            ctitle = _strip_md_control(card["title"])
+            cblurb = _strip_md_control(card.get("blurb", ""))
+            csec = _strip_md_control(card.get("section", ""))
+            _reject_disallowed_html(f"{ctitle} {cblurb} {csec}", f"top_stories[{idx}]")
+            matched = story_lookup.get(ctitle.lower())
+            if not matched:
+                # Best fuzzy fallback by section or substring
+                for candidate in all_items_flat:
+                    if (
+                        ctitle.lower() in candidate["title"].lower()
+                        or candidate["title"].lower() in ctitle.lower()
+                    ):
+                        matched = candidate
+                        break
+            if not matched and csec:
+                for candidate in all_items_flat:
+                    if candidate["section_heading"].lower() == csec.lower():
+                        matched = candidate
+                        break
+            norm_top.append(
+                {
+                    "section": csec or (matched["section_heading"] if matched else ""),
+                    "theme": (
+                        matched["section_theme"]
+                        if matched
+                        else _section_theme_key(csec)
+                    ),
+                    "title": ctitle,
+                    "blurb": cblurb,
+                    "anchor": matched["anchor"] if matched else "",
+                }
+            )
+
+    if not norm_top and len(all_items_flat) >= 3:
+        seen_secs = set()
+        picks = []
+        for entry in all_items_flat:
+            if entry["section_heading"] not in seen_secs:
+                picks.append(entry)
+                seen_secs.add(entry["section_heading"])
+            if len(picks) == 3:
+                break
+        if len(picks) < 3:
+            for entry in all_items_flat:
+                if entry not in picks:
+                    picks.append(entry)
+                if len(picks) == 3:
+                    break
+        for entry in picks:
+            blurb = entry["dek"] or (entry["paragraphs"][0].split(". ")[0] + ".")
+            norm_top.append(
+                {
+                    "section": entry["section_heading"],
+                    "theme": entry["section_theme"],
+                    "title": entry["title"],
+                    "blurb": blurb[:160],
+                    "anchor": entry["anchor"],
+                }
+            )
+
+    tl_text = _strip_md_control(through_line)
+    if tl_text:
+        _reject_disallowed_html(tl_text, "through_line")
+
+    norm_inbox = []
+    if isinstance(also_in_inbox, list):
+        for idx, row in enumerate(also_in_inbox[:12]):
+            if not isinstance(row, dict) or not row.get("title"):
+                continue
+            sender = _strip_md_control(row.get("sender", ""))
+            ititle = _strip_md_control(row["title"])
+            iurl = _strip_md_control(row.get("url", ""))
+            _reject_disallowed_html(f"{sender} {ititle}", f"also_in_inbox[{idx}]")
+            if iurl and (
+                not re.match(r"^https?://", iurl, re.IGNORECASE)
+                or is_tracking_redirect_url(iurl)
+                or is_junk_newsletter_url(iurl)
+            ):
+                iurl = ""
+            elif iurl:
+                iurl = clean_public_url(iurl)
+            norm_inbox.append({"sender": sender, "title": ititle, "url": iurl})
+
+    return {
+        "schema_version": 2,
+        "edition_headline": headline_text,
+        "edition_number": edition_number,
+        "lede": lede_text,
+        "ticker_label": ticker_lbl,
+        "tickers": norm_tickers,
+        "top_stories": norm_top,
+        "sections": norm_sections,
+        "through_line": tl_text,
+        "also_in_inbox": norm_inbox,
+        "meta": meta if isinstance(meta, dict) else {},
+    }
+
+
+def structured_payload_to_markdown(payload):
+    """Deterministically compile a normalized structured payload into canonical Markdown."""
+    parts = []
+    if payload.get("edition_headline"):
+        parts.append(f"**{payload['edition_headline']}**")
+        parts.append("")
+    if payload.get("lede"):
+        parts.append(payload["lede"])
+        parts.append("")
+
+    tickers = payload.get("tickers") or []
+    if tickers:
+        label = payload.get("ticker_label") or "Markets"
+        cells = [
+            f"**{t['name']}** {t['value']}"
+            + (f" ({t['change']})" if t.get("change") else "")
+            for t in tickers
+        ]
+        parts.append(f"**Ticker ({label}):** " + " · ".join(cells))
+        parts.append("")
+
+    for s_idx, section in enumerate(payload.get("sections") or []):
+        if s_idx > 0:
+            parts.append("---")
+            parts.append("")
+        parts.append(f"## {section['heading']}")
+        parts.append("")
+        if section.get("dek"):
+            parts.append(f"*{section['dek']}*")
+            parts.append("")
+
+        for item in section.get("items") or []:
+            title = item["title"]
+            url = item.get("url") or ""
+            parts.append(f"### [{title}]({url})" if url else f"### {title}")
+            parts.append("")
+            if item.get("dek"):
+                parts.append(f"*{item['dek']}*")
+                parts.append("")
+            for para in item.get("paragraphs") or []:
+                parts.append(para)
+                parts.append("")
+            pq = item.get("pull_quote")
+            if pq and pq.get("text"):
+                cite = f" — {pq['attribution']}" if pq.get("attribution") else ""
+                parts.append(f'> "{pq["text"]}"{cite}')
+                parts.append("")
+            if item.get("why_it_matters"):
+                parts.append(f"> **Why it matters:** {item['why_it_matters']}")
+                parts.append("")
+            if item.get("sources"):
+                src_bits = [
+                    f"[{s['name']}]({s['url']})" if s.get("url") else s["name"]
+                    for s in item["sources"]
+                ]
+                parts.append("*Source: " + " · ".join(src_bits) + "*")
+                parts.append("")
+            if item.get("deep_dive"):
                 parts.append("<details>")
                 parts.append("<summary>Go deeper</summary>")
                 parts.append("")
-                parts.append(deep)
+                parts.append(item["deep_dive"])
                 parts.append("</details>")
                 parts.append("")
 
+    if payload.get("also_in_inbox"):
+        parts.append("---")
+        parts.append("")
+        parts.append("## Also in this morning's inbox")
+        parts.append("")
+        for row in payload["also_in_inbox"]:
+            label = f"**{row['sender']}** — " if row.get("sender") else ""
+            if row.get("url"):
+                parts.append(f"- {label}[{row['title']}]({row['url']})")
+            else:
+                parts.append(f"- {label}{row['title']}")
+        parts.append("")
+
+    if payload.get("through_line"):
+        parts.append("---")
+        parts.append("")
+        parts.append("## The through-line")
+        parts.append("")
+        parts.append(payload["through_line"])
+        parts.append("")
+
     return "\n".join(parts).strip()
+
+
+def sections_to_markdown(
+    sections,
+    *,
+    lede="",
+    tickers=None,
+    edition_headline="",
+    ticker_label="",
+    through_line="",
+    also_in_inbox=None,
+):
+    """Deterministically compile structured sections/tickers/lede into canonical Markdown."""
+    normalized = normalize_structured_payload(
+        sections,
+        edition_headline=edition_headline,
+        lede=lede,
+        tickers=tickers,
+        ticker_label=ticker_label,
+        through_line=through_line,
+        also_in_inbox=also_in_inbox,
+    )
+    return structured_payload_to_markdown(normalized)
 
 
 def items_to_markdown(items):
@@ -362,8 +1066,15 @@ def submit_digest(
     body="",
     items=None,
     sections=None,
+    edition_headline="",
+    edition_number=None,
     lede="",
     tickers=None,
+    ticker_label="",
+    top_stories=None,
+    through_line="",
+    also_in_inbox=None,
+    meta=None,
     external_id="",
     tags=None,
     source_url="",
@@ -393,8 +1104,21 @@ def submit_digest(
 
     parsed_date = _parse_date(digest_date)
 
+    structured_payload = {}
     if sections is not None:
-        body = sections_to_markdown(sections, lede=lede, tickers=tickers)
+        structured_payload = normalize_structured_payload(
+            sections,
+            edition_headline=edition_headline,
+            edition_number=edition_number,
+            lede=lede,
+            tickers=tickers,
+            ticker_label=ticker_label,
+            top_stories=top_stories,
+            through_line=through_line,
+            also_in_inbox=also_in_inbox,
+            meta=meta,
+        )
+        body = structured_payload_to_markdown(structured_payload)
     else:
         if strict and body:
             validate_markdown_body(body)
@@ -422,6 +1146,7 @@ def submit_digest(
     digest.title = title
     digest.digest_date = parsed_date
     digest.body_md = body
+    digest.payload_json = structured_payload
     digest.source_url = source_url
     digest.source = source
     digest.agent = agent
@@ -453,7 +1178,16 @@ def mirror_digest_to_feed(digest):
         "blog:digest_detail",
         kwargs={"series_slug": digest.series.slug, "slug": digest.slug},
     )
-    body = f"{_excerpt(digest.body_md)}\n\n[Read the full digest →]({url})"
+    payload = digest.payload_json if isinstance(digest.payload_json, dict) else {}
+    headline = (payload.get("edition_headline") or "").strip()
+    lede = (payload.get("lede") or "").strip()
+    if headline and lede:
+        excerpt = f"**{headline}** — {lede}"
+    elif lede:
+        excerpt = lede
+    else:
+        excerpt = _excerpt(digest.body_md)
+    body = f"{excerpt}\n\n[Read the full digest →]({url})"
     title = f"{digest.series.name}: {digest.title}"[:200]
     item = digest.mirrored_feed_item
     if item:
@@ -720,8 +1454,22 @@ def parse_newsletter_email(msg):
         if html_src:
             plain = _html_to_clean_text(html_src)
 
+    # Extract URLs before stripping redirect wrappers so downstream can unwrap them cleanly
+    unwrapped_gmail = GMAIL_REDIRECT_RE.sub(_unwrap_gmail_redirect, plain)
+    raw_urls = list(dict.fromkeys(_URL_RE.findall(unwrapped_gmail)))
+    direct_urls = []
+    tracker_urls = []
+    for u in raw_urls:
+        u_clean = u.rstrip(".,;:)]}")
+        if is_junk_newsletter_url(u_clean):
+            continue
+        if is_tracking_redirect_url(u_clean):
+            tracker_urls.append(u_clean)
+        else:
+            direct_urls.append(clean_public_url(u_clean))
+    links = list(dict.fromkeys([*direct_urls, *tracker_urls]))[:25]
+
     cleaned = strip_newsletter_boilerplate(clean_body(plain))
-    links = list(dict.fromkeys(_URL_RE.findall(cleaned)))[:25]
     msg_id = (msg.get("Message-ID") or "").strip() or hashlib.sha256(
         f"{sender_email}:{subject}:{when}".encode("utf-8")
     ).hexdigest()[:16]

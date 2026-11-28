@@ -1,13 +1,16 @@
 {% extends 'blog/base.html' %}
 {% load static %}
 
-{% block title %}{{ digest.title }}{% endblock %}
+{% block title %}{% if payload and payload.edition_headline %}{{ payload.edition_headline }} — {{ digest.series.name }}{% else %}{{ digest.title }}{% endif %}{% endblock %}
 
 {% block extra_css %}
 <link rel="stylesheet" href="{% static 'blog/digest_motion.css' %}">
 {% endblock %}
 
 {% block content %}
+{% if payload %}
+    {% include 'blog/_digest_magazine.html' %}
+{% else %}
 <article>
     <h1>{{ digest.title }}</h1>
 
@@ -24,6 +27,8 @@
     </div>
     {% endif %}
 
+    {% include 'blog/_digest_art_plate.html' %}
+
     <div class="content">
         {{ content_html|safe }}
     </div>
@@ -32,6 +37,7 @@
     <p><a href="{{ digest.source_url }}" rel="noopener noreferrer">Original source &nearr;</a></p>
     {% endif %}
 </article>
+{% endif %}
 
 {% include 'blog/_sponsor_box.html' %}
 {% include 'blog/_product_callout.html' %}
