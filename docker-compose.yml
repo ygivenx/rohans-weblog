@@ -80,7 +80,9 @@ services:
   hackerstack-indexer:
     image: rohans-weblog:latest
     build: .
-    command: python manage.py run_hackerstack_worker
+    command: >
+      sh -c "(python manage.py run_morning_digest_scheduler &) &&
+             exec python manage.py run_hackerstack_worker"
     mem_limit: 256m
     cpus: 0.5
     volumes:

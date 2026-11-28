@@ -7,8 +7,8 @@ from blog.morning_digest import DigestPipelineError, run_morning_digest_pipeline
 
 class Command(BaseCommand):
     help = (
-        "Generate a Morning Digest from Gmail-labeled newsletters using Jev triage "
-        "and OpenAI Structured Outputs."
+        "Cache new Gmail newsletters once, triage full content with Jev across "
+        "AI/Finance/Politics/Self-help/Science, and synthesize Morning Digest with OpenAI."
     )
 
     def add_arguments(self, parser):
@@ -21,18 +21,18 @@ class Command(BaseCommand):
             "--days",
             type=int,
             default=1,
-            help="Look back this many days in Gmail (default: 1).",
+            help="Look back this many days in Gmail/cache (default: 1).",
         )
         parser.add_argument(
             "--unseen",
             action="store_true",
-            help="Only read unread newsletters.",
+            help="Only sync unread newsletters from Gmail.",
         )
         parser.add_argument(
             "--max-items",
             type=int,
-            default=8,
-            help="Maximum stories to include in the Morning Digest (default: 8).",
+            default=10,
+            help="Maximum stories to include in the Morning Digest (default: 10).",
         )
         parser.add_argument(
             "--min-signal",
@@ -46,9 +46,19 @@ class Command(BaseCommand):
             help="Skip Jev scoring even if JEV_API_KEY is set.",
         )
         parser.add_argument(
+            "--rescore",
+            action="store_true",
+            help="Re-score cached emails with Jev even if already scored.",
+        )
+        parser.add_argument(
+            "--no-sync",
+            action="store_true",
+            help="Use already-cached NewsletterEmail rows without hitting Gmail.",
+        )
+        parser.add_argument(
             "--model",
             default=None,
-            help="Override OpenAI model (default: gpt-4o-mini or OPENAI_DIGEST_MODEL).",
+            help="Override OpenAI model (default: gpt-6-luna or OPENAI_DIGEST_MODEL).",
         )
         parser.add_argument(
             "--dry-run",
@@ -65,6 +75,8 @@ class Command(BaseCommand):
                 min_signal=options["min_signal"],
                 max_items=options["max_items"],
                 use_jev=not options["skip_jev"],
+                rescore=options["rescore"],
+                sync_gmail=not options["no_sync"],
                 dry_run=options["dry_run"],
                 model=options["model"],
             )
@@ -75,11 +87,19 @@ class Command(BaseCommand):
             self.stdout.write(json.dumps(result, indent=2, ensure_ascii=False))
             return
 
+        for row in result.get("selected_scores") or []:
+            self.stdout.write(
+                f"  [{row['section']:10s}] sig={row['p_signal']:.2f} "
+                f"nov={row['p_novelty']:.2f} ({row['depth']:7s}) "
+                f"{row['sender'][:22]}: {row['subject'][:60]}"
+            )
+        sync = result.get("sync") or {}
         self.stdout.write(
             self.style.SUCCESS(
                 f"Morning Digest {'created' if result['created'] else 'updated'} "
                 f"(id={result['digest_id']}, status={result['digest_status']}, "
+                f"new_emails={sync.get('created', 0)}, cached_skipped={sync.get('skipped_cached', 0)}, "
                 f"selected={result['selected']}/{result['candidates']}, "
-                f"jev={'on' if result['jev_used'] else 'off'})"
+                f"jev_calls={result['jev_called']})"
             )
         )

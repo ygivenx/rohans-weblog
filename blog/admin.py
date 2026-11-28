@@ -22,6 +22,7 @@ from .models import (
     ProductUpdate,
     DailyBriefing,
     Digest,
+    NewsletterEmail,
     Series,
     Sponsor,
     Subscriber,
@@ -454,3 +455,20 @@ class SponsorAdmin(admin.ModelAdmin):
     list_filter = ["is_active", "placement"]
     search_fields = ["name", "tagline", "url"]
     readonly_fields = ["click_count", "created_date"]
+
+
+@admin.register(NewsletterEmail)
+class NewsletterEmailAdmin(admin.ModelAdmin):
+    list_display = [
+        "received_date",
+        "sender",
+        "subject",
+        "jev_section",
+        "jev_signal",
+        "jev_novelty",
+        "jev_depth",
+        "used_in_digest",
+    ]
+    list_filter = ["jev_section", "jev_depth", "received_date", "label"]
+    search_fields = ["subject", "sender", "sender_email", "canonical_url"]
+    readonly_fields = ["message_id", "fetched_at", "jev_scored_at"]

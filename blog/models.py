@@ -488,3 +488,40 @@ class Sponsor(models.Model):
         )
         cache.set(key, sponsor or False, 300)
         return sponsor
+
+
+class NewsletterEmail(models.Model):
+    """Cached newsletter downloaded once from Gmail, with cached Jev triage scores."""
+
+    message_id = models.CharField(max_length=255, unique=True)
+    label = models.CharField(max_length=120, default="Newsletters", db_index=True)
+    received_date = models.DateField(db_index=True)
+    sender = models.CharField(max_length=200, blank=True)
+    sender_email = models.CharField(max_length=255, blank=True, db_index=True)
+    subject = models.CharField(max_length=300, blank=True)
+    body = models.TextField(blank=True)
+    links = models.JSONField(default=list, blank=True)
+    canonical_url = models.CharField(max_length=500, blank=True, db_index=True)
+
+    # Cached Jev System One triage
+    jev_section = models.CharField(max_length=40, blank=True, db_index=True)
+    jev_signal = models.FloatField(null=True, blank=True)
+    jev_novelty = models.FloatField(null=True, blank=True)
+    jev_depth = models.CharField(max_length=20, blank=True)
+    jev_model = models.CharField(max_length=40, blank=True)
+    jev_scored_at = models.DateTimeField(null=True, blank=True)
+
+    used_in_digest = models.ForeignKey(
+        Digest,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="source_emails",
+    )
+    fetched_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-received_date", "-fetched_at"]
+
+    def __str__(self):
+        return f"{self.received_date} | {self.sender}: {self.subject[:60]}"

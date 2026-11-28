@@ -693,14 +693,28 @@ class MonetizationTests(TestCase):
         }
 
         def fake_jev(candidate, api_key):
+            from django.utils import timezone
+
+            from .models import NewsletterEmail
+
             if "Promo" in candidate.sender:
                 candidate.p_signal = 0.12
                 candidate.p_novelty = 0.1
+                candidate.section = "finance"
             else:
                 candidate.p_signal = 0.92
                 candidate.p_novelty = 0.88
-                candidate.section = "models_research"
+                candidate.section = "ai"
                 candidate.depth = "feature"
+            candidate.already_scored = True
+            if candidate.email_pk:
+                NewsletterEmail.objects.filter(pk=candidate.email_pk).update(
+                    jev_section=candidate.section,
+                    jev_signal=candidate.p_signal,
+                    jev_novelty=candidate.p_novelty,
+                    jev_depth=candidate.depth,
+                    jev_scored_at=timezone.now(),
+                )
             return candidate
 
         mock_jev.side_effect = fake_jev
@@ -710,7 +724,7 @@ class MonetizationTests(TestCase):
             "tags": ["ai", "rl"],
             "sections": [
                 {
-                    "heading": "Models & Research",
+                    "heading": "AI",
                     "items": [
                         {
                             "title": "RLVR Scaling Laws",
@@ -722,18 +736,32 @@ class MonetizationTests(TestCase):
                     ],
                 }
             ],
+            "through_line": "Verification quality is replacing brute-force scale.",
         }
 
         with patch.dict("os.environ", {"JEV_API_KEY": "jev-test-key"}):
             result = run_morning_digest_pipeline(since_days=1, digest_date="2026-11-28")
 
         self.assertEqual(result["status"], "submitted")
+        self.assertEqual(result["sync"]["created"], 3)
         self.assertEqual(result["candidates"], 2)  # m1 + m2 merged into 1
         self.assertEqual(result["selected"], 1)  # promo filtered out by Jev
         self.assertTrue(result["jev_used"])
+        self.assertEqual(result["jev_called"], 2)
         digest = Digest.objects.get(pk=result["digest_id"])
         self.assertEqual(digest.status, Digest.STATUS_DRAFT)
-        self.assertIn("## Models & Research", digest.body_md)
+        self.assertEqual(digest.title, "Morning Digest \u2014 November 28, 2026")
+        self.assertIn("## AI", digest.body_md)
+        self.assertIn("## The through-line", digest.body_md)
+
+        # Second run with cached Jev scores does not re-call Jev
+        mock_jev.reset_mock()
+        with patch.dict("os.environ", {"JEV_API_KEY": "jev-test-key"}):
+            res2 = run_morning_digest_pipeline(
+                since_days=1, digest_date="2026-11-29", sync_gmail=False, dry_run=True
+            )
+        self.assertEqual(res2["jev_called"], 0)
+        mock_jev.assert_not_called()
 
         # URL grounding strips hallucinated URLs
         grounded = enforce_grounded_urls(

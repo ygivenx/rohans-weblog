@@ -13,8 +13,10 @@ import hashlib
 import html as html_lib
 import imaplib
 import logging
+import random
 import re
 import secrets
+import time
 from datetime import date, datetime, timedelta
 
 from django.conf import settings
@@ -602,6 +604,57 @@ _ANCHOR_RE = re.compile(
 )
 _ANY_TAG_RE = re.compile(r"<[^>]+>")
 _URL_RE = re.compile(r"https?://[^\s<>)\"']+")
+_BOILERPLATE_LINE_RE = re.compile(
+    r"^(?:"
+    r"forwarded this email\??.*|"
+    r"subscribe here for more.*|"
+    r"view (?:this post )?(?:on the web|in (?:your )?browser).*|"
+    r"read in app.*|"
+    r"listen to this post.*|"
+    r"open in app.*|"
+    r"trouble viewing this email.*|"
+    r"unsubscribe.*|"
+    r"manage (?:your )?subscription.*|"
+    r"share\s*$|like\s*$|comment\s*$|restack\s*$"
+    r")$",
+    re.IGNORECASE,
+)
+
+
+def strip_newsletter_boilerplate(text):
+    """Remove repetitive Substack/email header & footer lines so classifiers see real prose."""
+    lines = (text or "").splitlines()
+    out = []
+    for ln in lines:
+        s = ln.strip()
+        if s and _BOILERPLATE_LINE_RE.match(s):
+            continue
+        if s or (out and out[-1]):
+            out.append(s)
+    return "\n".join(out).strip()
+
+
+def _retry_with_backoff(fn, *, max_attempts=5, base_delay=1.0, label="operation"):
+    """Run fn() with exponential backoff + jitter on transient network/IMAP errors."""
+    last_exc = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return fn()
+        except (imaplib.IMAP4.error, OSError, TimeoutError) as exc:
+            last_exc = exc
+            if attempt >= max_attempts:
+                break
+            delay = base_delay * (2 ** (attempt - 1)) + random.uniform(0.1, 0.6)
+            logger.warning(
+                "%s failed (attempt %d/%d): %s; retrying in %.1fs",
+                label,
+                attempt,
+                max_attempts,
+                exc,
+                delay,
+            )
+            time.sleep(delay)
+    raise last_exc
 
 
 def _decode_header_value(raw_val):
@@ -667,7 +720,7 @@ def parse_newsletter_email(msg):
         if html_src:
             plain = _html_to_clean_text(html_src)
 
-    cleaned = clean_body(plain)
+    cleaned = strip_newsletter_boilerplate(clean_body(plain))
     links = list(dict.fromkeys(_URL_RE.findall(cleaned)))[:25]
     msg_id = (msg.get("Message-ID") or "").strip() or hashlib.sha256(
         f"{sender_email}:{subject}:{when}".encode("utf-8")
@@ -679,9 +732,16 @@ def parse_newsletter_email(msg):
         "sender": sender_name,
         "sender_email": sender_email.lower(),
         "subject": clean_body(subject) or "(No subject)",
-        "body": cleaned[:25_000],
+        "body": cleaned[:40_000],
         "links": links,
     }
+
+
+def _extract_message_id(header_bytes):
+    if not header_bytes:
+        return ""
+    msg = email.message_from_bytes(header_bytes)
+    return (msg.get("Message-ID") or "").strip()
 
 
 def fetch_newsletters_from_gmail(
@@ -691,10 +751,14 @@ def fetch_newsletters_from_gmail(
     unseen_only=False,
     limit=25,
     mark_seen=False,
+    skip_message_ids=None,
 ):
     """
-    Read recent newsletters from a dedicated Gmail label (never raw INBOX).
-    Read-only by default so emails are never deleted or modified.
+    Read recent newsletters from a dedicated Gmail label (never raw INBOX) with
+    exponential backoff + jitter. Read-only by default.
+
+    When ``skip_message_ids`` is provided, fetches only the tiny Message-ID header
+    first and skips downloading full RFC822 bodies for already-cached emails.
     """
     user = getattr(settings, "GMAIL_USER", "").strip()
     password = getattr(settings, "GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
@@ -702,6 +766,7 @@ def fetch_newsletters_from_gmail(
         label or getattr(settings, "GMAIL_NEWSLETTER_LABEL", "Newsletters")
     ).strip()
     allowlist = getattr(settings, "GMAIL_NEWSLETTER_ALLOWED_SENDERS", [])
+    skip_ids = set(skip_message_ids or ())
 
     if not user or not password:
         return {"checked": False, "label": target_label, "newsletters": []}
@@ -711,42 +776,73 @@ def fetch_newsletters_from_gmail(
     ).strftime("%d-%b-%Y")
     criteria = f'(SINCE "{since_str}"' + (" UNSEEN)" if unseen_only else ")")
 
-    newsletters = []
-    imap = imaplib.IMAP4_SSL("imap.gmail.com", 993)
-    try:
-        imap.login(user, password)
-        quoted_label = f'"{target_label}"'
-        if imap.select(quoted_label, readonly=not mark_seen)[0] != "OK":
-            logger.warning("Gmail label %s not found", target_label)
-            return {
-                "checked": True,
-                "label": target_label,
-                "error": f"label '{target_label}' not found",
-                "newsletters": [],
-            }
-        status, data = imap.search(None, criteria)
-        msg_ids = data[0].split() if status == "OK" and data and data[0] else []
-        for msg_id in reversed(msg_ids[-max(1, int(limit)) :]):
-            fetched, msg_data = imap.fetch(msg_id, "(RFC822)")
-            raw = next(
-                (i[1] for i in msg_data or [] if isinstance(i, tuple) and len(i) >= 2),
-                None,
-            )
-            if fetched != "OK" or not raw:
-                continue
-            msg = email.message_from_bytes(raw)
-            parsed = parse_newsletter_email(msg)
-            if not _sender_allowed(parsed["sender_email"], allowlist):
-                continue
-            if not parsed["body"]:
-                continue
-            newsletters.append(parsed)
-            if mark_seen:
-                imap.store(msg_id, "+FLAGS", "\\Seen")
-    finally:
+    def _run_imap_session():
+        newsletters = []
+        skipped_cached = 0
+        imap = imaplib.IMAP4_SSL("imap.gmail.com", 993)
         try:
-            imap.logout()
-        except Exception:
-            pass
+            imap.login(user, password)
+            quoted_label = f'"{target_label}"'
+            if imap.select(quoted_label, readonly=not mark_seen)[0] != "OK":
+                logger.warning("Gmail label %s not found", target_label)
+                return {
+                    "checked": True,
+                    "label": target_label,
+                    "error": f"label '{target_label}' not found",
+                    "newsletters": [],
+                    "skipped_cached": 0,
+                }
+            status, data = imap.search(None, criteria)
+            msg_ids = data[0].split() if status == "OK" and data and data[0] else []
+            for msg_id in reversed(msg_ids[-max(1, int(limit)) :]):
+                if skip_ids:
+                    h_status, h_data = imap.fetch(
+                        msg_id, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"
+                    )
+                    h_raw = next(
+                        (
+                            i[1]
+                            for i in h_data or []
+                            if isinstance(i, tuple) and len(i) >= 2
+                        ),
+                        None,
+                    )
+                    if h_status == "OK" and _extract_message_id(h_raw) in skip_ids:
+                        skipped_cached += 1
+                        continue
+                fetched, msg_data = imap.fetch(msg_id, "(RFC822)")
+                raw = next(
+                    (
+                        i[1]
+                        for i in msg_data or []
+                        if isinstance(i, tuple) and len(i) >= 2
+                    ),
+                    None,
+                )
+                if fetched != "OK" or not raw:
+                    continue
+                msg = email.message_from_bytes(raw)
+                parsed = parse_newsletter_email(msg)
+                if parsed["id"] in skip_ids:
+                    skipped_cached += 1
+                    continue
+                if not _sender_allowed(parsed["sender_email"], allowlist):
+                    continue
+                if not parsed["body"]:
+                    continue
+                newsletters.append(parsed)
+                if mark_seen:
+                    imap.store(msg_id, "+FLAGS", "\\Seen")
+        finally:
+            try:
+                imap.logout()
+            except Exception:
+                pass
+        return {
+            "checked": True,
+            "label": target_label,
+            "newsletters": newsletters,
+            "skipped_cached": skipped_cached,
+        }
 
-    return {"checked": True, "label": target_label, "newsletters": newsletters}
+    return _retry_with_backoff(_run_imap_session, label="Gmail IMAP newsletter fetch")
