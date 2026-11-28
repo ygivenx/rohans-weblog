@@ -504,6 +504,27 @@ def _strip_md_control(text):
     return str(text or "").strip().replace("\r\n", "\n")
 
 
+def _strip_plain_emphasis(text):
+    """Strip accidental Markdown emphasis wrappers (*...* or _..._) from plain-text metadata fields."""
+    s = _strip_md_control(text)
+    if len(s) >= 2 and (
+        (s.startswith("*") and s.endswith("*") and not s.startswith("**"))
+        or (s.startswith("_") and s.endswith("_") and not s.startswith("__"))
+    ):
+        s = s[1:-1].strip()
+    return s
+
+
+_EMOJI_RE = re.compile(
+    "[\U0001f300-\U0001faff\U00002600-\U000027bf\U0000fe00-\U0000fe0f\U0000200d]+",
+    flags=re.UNICODE,
+)
+
+
+def _strip_emojis(text):
+    return re.sub(r"\s{2,}", " ", _EMOJI_RE.sub("", text or "")).strip()
+
+
 _SECTION_THEME_MAP = {
     "ai": "ai",
     "artificial intelligence": "ai",
@@ -670,9 +691,9 @@ def normalize_structured_payload(
     for s_idx, section in enumerate(sections):
         if not isinstance(section, dict) or not section.get("heading"):
             raise IntakeError(f"sections[{s_idx}] requires 'heading'")
-        heading = _strip_md_control(section["heading"]).lstrip("#").strip()
+        heading = _strip_plain_emphasis(section["heading"]).lstrip("#").strip()
         _reject_disallowed_html(heading, f"sections[{s_idx}].heading")
-        sec_dek = _strip_md_control(
+        sec_dek = _strip_plain_emphasis(
             section.get("dek") or section.get("section_dek", "")
         )
         if sec_dek:
@@ -720,11 +741,11 @@ def normalize_structured_payload(
             if not summary:
                 summary = "\n\n".join(paragraphs)
 
-            kicker = _strip_md_control(item.get("kicker", ""))
+            kicker = _strip_plain_emphasis(item.get("kicker", ""))
             if kicker:
                 _reject_disallowed_html(kicker, f"{prefix}.kicker")
 
-            dek = _strip_md_control(item.get("dek", ""))
+            dek = _strip_plain_emphasis(item.get("dek", ""))
             if dek:
                 _reject_disallowed_html(dek, f"{prefix}.dek")
 
@@ -885,8 +906,8 @@ def normalize_structured_payload(
         for idx, row in enumerate(also_in_inbox[:12]):
             if not isinstance(row, dict) or not row.get("title"):
                 continue
-            sender = _strip_md_control(row.get("sender", ""))
-            ititle = _strip_md_control(row["title"])
+            sender = _strip_emojis(_strip_md_control(row.get("sender", "")))
+            ititle = _strip_emojis(_strip_md_control(row["title"]))
             iurl = _strip_md_control(row.get("url", ""))
             _reject_disallowed_html(f"{sender} {ititle}", f"also_in_inbox[{idx}]")
             if iurl and (

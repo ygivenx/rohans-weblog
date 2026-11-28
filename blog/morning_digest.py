@@ -464,28 +464,32 @@ def fetch_market_snapshot(*, timeout=4):
     Gracefully returns ([], "") on any network/rate-limit failure.
     """
     tickers = []
-    dates = []
+    equity_dates = []
+    all_dates = []
     with ThreadPoolExecutor(max_workers=len(_MARKET_SYMBOLS)) as pool:
         futs = [
-            pool.submit(_fetch_one_symbol, name, sym, kind, timeout)
+            (kind, pool.submit(_fetch_one_symbol, name, sym, kind, timeout))
             for name, sym, kind in _MARKET_SYMBOLS
         ]
-        for fut in futs:
+        for kind, fut in futs:
             try:
                 res = fut.result()
                 if res:
                     tick, mdate = res
                     tickers.append(tick)
                     if mdate:
-                        dates.append(mdate)
+                        all_dates.append(mdate)
+                        if kind == "index":
+                            equity_dates.append(mdate)
             except Exception:
                 continue
 
     if not tickers:
         return [], ""
     label = "Markets"
-    if dates:
-        latest = max(dates)
+    ref_dates = equity_dates or all_dates
+    if ref_dates:
+        latest = max(ref_dates)
         label = f"Markets \u2014 {latest.strftime('%a %b')} {latest.day} close"
     return tickers, label
 
@@ -983,11 +987,11 @@ def _build_synthesis_messages(selected, digest_date):
         "- `tags`: 4-6 lowercase topic tags.\n"
         "- `top_stories`: 3 crisp jump-card entries highlighting the 3 highest-impact stories "
         "across distinct sections (`section`, exact matching story `title`, and a 1-sentence `blurb`).\n"
-        "- Each section needs a crisp 1-line `dek` (italic section theme, <= 110 chars).\n"
+        "- Each section needs a crisp 1-line `dek` (plain text, <= 110 chars — do NOT wrap it in *asterisks*).\n"
         "- `feature` items (`depth == 'feature'`): give them enough detail to genuinely understand "
         "the story!\n"
         "  * `kicker`: short topic label (e.g. 'The Lead · Inference Economics', 'Policy · Permitting').\n"
-        "  * `dek`: 1 razor-sharp italic subheadline framing the twist or stakes.\n"
+        "  * `dek`: 1 razor-sharp plain-text subheadline framing the twist or stakes (no *asterisks*).\n"
         "  * `paragraphs`: 2 to 3 clean, scannable paragraphs (45-70 words each — never a single "
         "dense wall of text). Include exact figures, comparisons, dates, and mechanisms from the text.\n"
         "  * `pull_quote`: if the source contains a memorable verbatim line (<= 24 words), quote it "
@@ -1006,10 +1010,11 @@ def _build_synthesis_messages(selected, digest_date):
         "- `url` & `sources`: `sources` MUST always list at least 1 named publication (`sender` or "
         "cited outlet). Every non-empty `url` (on `item.url` or `sources[].url`) MUST be copied "
         "verbatim from that story's `allowed_urls` (or '' if none).\n"
-        "- `chart`: across the whole edition, add a clean comparative horizontal bar chart on "
-        "1 to 3 `feature` stories ONLY when the source text has 2-4 directly comparable numeric "
-        "figures on the same scale (e.g. profit margins 73.5% vs 53%, or benchmark score before/after). "
-        "Set `bars: []` (and empty strings) on all other items. Never invent numbers.\n"
+        "- `chart`: include a crisp comparative horizontal bar chart on 2 feature stories (1 to 3 "
+        "across the edition) whenever the source text contains 2-4 clean comparable numbers on the "
+        "same scale (e.g. before vs. after benchmark scores, margins, deficit/spending figures, or "
+        "share percentages); mark the standout bar `highlight: true`. Set `bars: []` (and empty "
+        "strings) on all other items. Never invent numbers.\n"
         "- `through_line`: 3-4 vivid sentences weaving today's sections together by citing at least "
         "3 specific concrete facts/numbers from today's stories. Zero vague corporate filler."
     )
