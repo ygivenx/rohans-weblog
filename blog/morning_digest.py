@@ -284,7 +284,10 @@ class Candidate:
     sender_email: str
     subject: str
     body: str
+    post_url: str = ""
     links: list = field(default_factory=list)
+    link_anchors: dict = field(default_factory=dict)
+    cited_links: list = field(default_factory=list)
     canonical_url: str = ""
     source_count: int = 1
     in_hackerstack: bool = False
@@ -341,15 +344,22 @@ def _article_url_rank(url):
     return 1
 
 
-def resolve_candidate_links(candidates, *, max_links_per_candidate=6, max_workers=12):
+def resolve_candidate_links(candidates, *, max_links_per_candidate=20, max_workers=12):
     """
-    Unwrap click-tracker / Substack redirect links in parallel so every allowed URL
-    given to synthesis is a clean canonical public article link (zero subscriber JWTs).
+    Unwrap click-tracker / Substack redirect links in parallel while keeping each
+    newsletter's own `post_url` strictly separate from its labeled `cited_links`.
     """
     raw_to_resolve = []
     seen_raw = set()
     for c in candidates:
-        for u in (c.links or [])[:15]:
+        if (
+            c.post_url
+            and is_tracking_redirect_url(c.post_url)
+            and c.post_url not in seen_raw
+        ):
+            seen_raw.add(c.post_url)
+            raw_to_resolve.append(c.post_url)
+        for u in (c.links or [])[: max_links_per_candidate + 8]:
             if u not in seen_raw and is_tracking_redirect_url(u):
                 seen_raw.add(u)
                 raw_to_resolve.append(u)
@@ -365,34 +375,57 @@ def resolve_candidate_links(candidates, *, max_links_per_candidate=6, max_worker
                 except Exception:
                     resolved_map[raw_u] = ""
 
+    def _clean_one(raw_u):
+        if not raw_u:
+            return ""
+        if is_tracking_redirect_url(raw_u):
+            return resolved_map.get(raw_u, "")
+        if is_junk_newsletter_url(raw_u):
+            return ""
+        return clean_public_url(raw_u)
+
     for c in candidates:
+        anchors_in = c.link_anchors if isinstance(c.link_anchors, dict) else {}
+        clean_post = _clean_one(c.post_url)
+        c.post_url = clean_post
+        post_key = canonicalize_url(clean_post) if clean_post else ""
+
+        cited = []
         clean_links = []
-        seen = set()
+        clean_anchors = {}
+        seen = {post_key} if post_key else set()
+
         for raw_u in c.links or []:
-            if is_tracking_redirect_url(raw_u):
-                final = resolved_map.get(raw_u, "")
-            elif is_junk_newsletter_url(raw_u):
-                final = ""
-            else:
-                final = clean_public_url(raw_u)
+            final = _clean_one(raw_u)
             if not final:
                 continue
             key = canonicalize_url(final)
             if not key or key in seen:
                 continue
             seen.add(key)
+            label = (anchors_in.get(raw_u) or anchors_in.get(final) or "").strip()
             clean_links.append(final)
+            if label:
+                clean_anchors[final] = label
+            cited.append({"label": label, "url": final})
+            if len(clean_links) >= max_links_per_candidate:
+                break
 
-        # Rank specific article paths ahead of publication homepages while preserving tie order
-        clean_links.sort(key=_article_url_rank, reverse=True)
-        c.links = clean_links[:max_links_per_candidate]
-        if c.links:
-            c.canonical_url = canonicalize_url(c.links[0])
-            if c.email_pk and resolved_map:
-                NewsletterEmail.objects.filter(pk=c.email_pk).update(
-                    links=c.links[:15],
-                    canonical_url=c.canonical_url[:500],
-                )
+        c.cited_links = cited
+        c.links = clean_links
+        c.link_anchors = clean_anchors
+        if clean_post:
+            c.canonical_url = post_key
+        elif clean_links:
+            c.canonical_url = canonicalize_url(clean_links[0])
+
+        if c.email_pk and resolved_map:
+            NewsletterEmail.objects.filter(pk=c.email_pk).update(
+                post_url=c.post_url[:500],
+                links=c.links[:35],
+                link_anchors=c.link_anchors,
+                canonical_url=c.canonical_url[:500],
+            )
     return candidates
 
 
@@ -535,20 +568,33 @@ def _http_post_json_with_backoff(
 
 
 def sync_newsletter_cache(
-    *, label=None, since_days=2, unseen_only=False, limit=40, prune_days=30
+    *,
+    label=None,
+    since_days=2,
+    unseen_only=False,
+    limit=40,
+    prune_days=30,
+    refresh_existing=False,
 ):
     """
     Download only unseen Message-IDs from Gmail into NewsletterEmail once,
     and prune raw bodies older than `prune_days` while keeping metadata/URLs.
+
+    When `refresh_existing=True`, refreshes `post_url`, `links`, `link_anchors`,
+    and `canonical_url` on already-cached emails without resetting cached Jev scores.
     """
     target_label = (
         label or getattr(settings, "GMAIL_NEWSLETTER_LABEL", "Newsletters")
     ).strip()
-    existing_ids = set(
-        NewsletterEmail.objects.filter(
-            received_date__gte=timezone.now().date()
-            - timedelta(days=max(since_days + 5, 14))
-        ).values_list("message_id", flat=True)
+    existing_ids = (
+        set()
+        if refresh_existing
+        else set(
+            NewsletterEmail.objects.filter(
+                received_date__gte=timezone.now().date()
+                - timedelta(days=max(since_days + 5, 14))
+            ).values_list("message_id", flat=True)
+        )
     )
     fetched = fetch_newsletters_from_gmail(
         label=target_label,
@@ -561,28 +607,35 @@ def sync_newsletter_cache(
         return {
             "checked": False,
             "created": 0,
+            "updated": 0,
             "skipped_cached": 0,
             "label": target_label,
         }
 
     created = 0
+    updated = 0
     for nl in fetched.get("newsletters") or []:
+        post_url = (nl.get("post_url") or "").strip()
         raw_links = [
             u
             for u in (nl.get("links") or [])
             if u.startswith(("http://", "https://")) and not is_junk_newsletter_url(u)
         ]
-        non_trackers = [u for u in raw_links if not is_tracking_redirect_url(u)]
-        canon = (
-            canonicalize_url(non_trackers[0])
-            if non_trackers
-            else (canonicalize_url(raw_links[0]) if raw_links else "")
-        )
+        raw_anchors = nl.get("link_anchors") or {}
+        if post_url and not is_tracking_redirect_url(post_url):
+            canon = canonicalize_url(post_url)
+        else:
+            non_trackers = [u for u in raw_links if not is_tracking_redirect_url(u)]
+            canon = (
+                canonicalize_url(non_trackers[0])
+                if non_trackers
+                else (canonicalize_url(raw_links[0]) if raw_links else "")
+            )
         try:
             rec_date = date.fromisoformat(str(nl.get("date", ""))[:10])
         except ValueError:
             rec_date = timezone.now().date()
-        _, was_created = NewsletterEmail.objects.get_or_create(
+        obj, was_created = NewsletterEmail.objects.get_or_create(
             message_id=nl["id"],
             defaults={
                 "label": target_label,
@@ -591,12 +644,24 @@ def sync_newsletter_cache(
                 "sender_email": (nl.get("sender_email") or "")[:255],
                 "subject": (nl.get("subject") or "")[:300],
                 "body": nl.get("body") or "",
-                "links": raw_links[:15],
+                "post_url": post_url[:500],
+                "links": raw_links[:35],
+                "link_anchors": raw_anchors if isinstance(raw_anchors, dict) else {},
                 "canonical_url": canon[:500],
             },
         )
         if was_created:
             created += 1
+        elif refresh_existing:
+            obj.post_url = post_url[:500]
+            obj.links = raw_links[:35]
+            obj.link_anchors = raw_anchors if isinstance(raw_anchors, dict) else {}
+            if canon:
+                obj.canonical_url = canon[:500]
+            obj.save(
+                update_fields=["post_url", "links", "link_anchors", "canonical_url"]
+            )
+            updated += 1
 
     # Prune old bodies to keep Postgres lean while preserving canonical_url history
     if prune_days and prune_days > 0:
@@ -609,6 +674,7 @@ def sync_newsletter_cache(
         "checked": True,
         "label": target_label,
         "created": created,
+        "updated": updated,
         "skipped_cached": fetched.get("skipped_cached", 0),
     }
 
@@ -654,13 +720,19 @@ def prepare_candidates(newsletters, *, lookback_days=14, exclude_date=None):
 
     by_key = {}
     for nl in newsletters:
+        post_url = (nl.get("post_url") or "").strip()
         raw_links = [
             u
             for u in (nl.get("links") or [])
             if u.startswith(("http://", "https://")) and not is_junk_newsletter_url(u)
         ]
-        primary_url = raw_links[0] if raw_links else ""
-        canon = nl.get("canonical_url") or canonicalize_url(primary_url)
+        raw_anchors = nl.get("link_anchors") or {}
+        primary_url = post_url or (raw_links[0] if raw_links else "")
+        canon = (
+            canonicalize_url(post_url)
+            if (post_url and not is_tracking_redirect_url(post_url))
+            else (nl.get("canonical_url") or canonicalize_url(primary_url))
+        )
         if (
             canon
             and not is_tracking_redirect_url(primary_url)
@@ -680,9 +752,15 @@ def prepare_candidates(newsletters, *, lookback_days=14, exclude_date=None):
         if dedupe_key in by_key:
             existing = by_key[dedupe_key]
             existing.source_count += 1
+            if not existing.post_url and post_url:
+                existing.post_url = post_url
             for link in raw_links:
                 if link not in existing.links:
                     existing.links.append(link)
+            if isinstance(raw_anchors, dict):
+                for k, v in raw_anchors.items():
+                    if k not in existing.link_anchors and v:
+                        existing.link_anchors[k] = v
             continue
 
         already_scored = bool(
@@ -695,7 +773,9 @@ def prepare_candidates(newsletters, *, lookback_days=14, exclude_date=None):
             sender_email=nl.get("sender_email", ""),
             subject=nl.get("subject", ""),
             body=strip_newsletter_boilerplate(nl.get("body", "")),
-            links=raw_links[:15],
+            post_url=post_url,
+            links=raw_links[:35],
+            link_anchors=dict(raw_anchors) if isinstance(raw_anchors, dict) else {},
             canonical_url=canon,
             source_count=1,
             in_hackerstack=bool(canon and canon in hs_urls),
@@ -949,7 +1029,12 @@ def _build_synthesis_messages(selected, digest_date):
                         "depth": c.depth,
                         "is_lead": c.is_lead,
                         "signal_score": round(c.score, 2),
-                        "allowed_urls": c.links[:6],
+                        "post_url": c.post_url,
+                        "cited_links": (
+                            c.cited_links[:18]
+                            if c.cited_links
+                            else [{"label": "", "url": u} for u in c.links[:18]]
+                        ),
                         "text": prepare_story_text(c.body),
                     }
                     for c in items
@@ -1007,9 +1092,21 @@ def _build_synthesis_messages(selected, digest_date):
         "  * `pull_quote`: {'text': '', 'attribution': ''}.\n"
         "  * `why_it_matters`: 1 sharp takeaway sentence.\n"
         "  * `deep_dive`: '' (empty string so briefs stay brisk and readable).\n"
-        "- `url` & `sources`: `sources` MUST always list at least 1 named publication (`sender` or "
-        "cited outlet). Every non-empty `url` (on `item.url` or `sources[].url`) MUST be copied "
-        "verbatim from that story's `allowed_urls` (or '' if none).\n"
+        "- `url` & `sources` (CRITICAL LINK ACCURACY):\n"
+        "  * Every non-empty `url` (on `item.url` or `sources[].url`) MUST be copied verbatim from "
+        "that story's `post_url` or `cited_links[].url` (or '' if none).\n"
+        "  * For a single-topic newsletter essay (e.g. SemiAnalysis, Noahpinion, LLM Watch, Daily "
+        "Economics, Thoughts on Healthcare, Heather Cox Richardson): set `item.url` to `post_url` "
+        "(the newsletter's own post!) and list `{name: sender, url: post_url}` first in `sources`. "
+        "Add cited primary outlets (Reuters, Census Bureau, IFP, etc.) ONLY with the exact matching "
+        "URL from `cited_links` whose domain/label matches that outlet — NEVER replace `item.url` "
+        "with a random old background essay linked mid-post!\n"
+        "  * For a multi-story roundup (e.g. Not Boring Weekly Dose, TLDR, Exponential View) split "
+        "into separate stories: set `item.url` to the specific matching story link from `cited_links` "
+        "(falling back to `post_url` if none), and credit the newsletter with `post_url` in `sources`.\n"
+        "  * NEVER attach one outlet's URL to a different outlet's name (e.g. never put a newsletter's "
+        "`post_url` onto 'The New York Times' or 'Reuters' — if that outlet's direct URL is not in "
+        "`cited_links`, use `url: ''` for that outlet).\n"
         "- `chart`: include a crisp comparative horizontal bar chart on 2 feature stories (1 to 3 "
         "across the edition) whenever the source text contains 2-4 clean comparable numbers on the "
         "same scale (e.g. before vs. after benchmark scores, margins, deficit/spending figures, or "
@@ -1028,8 +1125,45 @@ def _build_synthesis_messages(selected, digest_date):
     ]
 
 
+_OUTLET_DOMAIN_RULES = (
+    ("new york times", ("nytimes.com",)),
+    ("wall street journal", ("wsj.com",)),
+    ("washington post", ("washingtonpost.com",)),
+    ("financial times", ("ft.com",)),
+    ("reuters", ("reuters.com",)),
+    ("bloomberg", ("bloomberg.com",)),
+    ("cnbc", ("cnbc.com",)),
+    ("cbs news", ("cbsnews.com",)),
+    ("bbc", ("bbc.com", "bbc.co.uk")),
+    ("the lancet", ("thelancet.com",)),
+    ("census bureau", ("census.gov",)),
+    ("arxiv", ("arxiv.org",)),
+    ("github", ("github.com",)),
+    ("the economist", ("economist.com",)),
+    ("the information", ("theinformation.com",)),
+    ("techcrunch", ("techcrunch.com",)),
+    ("the verge", ("theverge.com",)),
+    ("nature", ("nature.com",)),
+    ("science", ("science.org",)),
+)
+
+
+def _source_url_matches_outlet(name, url):
+    """Ensure a well-known outlet name is never linked to a completely unrelated domain."""
+    if not name or not url:
+        return True
+    low_name = name.strip().lower()
+    host = urlsplit(url).netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    for outlet, domains in _OUTLET_DOMAIN_RULES:
+        if low_name == outlet or low_name == f"the {outlet}":
+            return any(host == d or host.endswith("." + d) for d in domains)
+    return True
+
+
 def enforce_grounded_urls(payload, allowed_urls):
-    """Strip any URL not verbatim in the input candidate links (anti-hallucination & privacy guard)."""
+    """Strip ungrounded, tracker, or outlet-mismatched URLs (anti-hallucination & accuracy guard)."""
     allowed = {
         u
         for u in allowed_urls
@@ -1050,6 +1184,15 @@ def enforce_grounded_urls(payload, allowed_urls):
                     if s_url and s_url not in allowed:
                         logger.warning(
                             "Stripping ungrounded URL from digest source: %s", s_url
+                        )
+                        src["url"] = ""
+                    elif s_url and not _source_url_matches_outlet(
+                        src.get("name", ""), s_url
+                    ):
+                        logger.warning(
+                            "Stripping mismatched URL for outlet '%s': %s",
+                            src.get("name", ""),
+                            s_url,
                         )
                         src["url"] = ""
     return payload
@@ -1098,7 +1241,11 @@ def synthesize_with_openai(
     except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
         raise DigestPipelineError("OpenAI returned malformed JSON content") from exc
 
-    allowed_urls = [u for c in selected for u in c.links]
+    allowed_urls = []
+    for c in selected:
+        if c.post_url:
+            allowed_urls.append(c.post_url)
+        allowed_urls.extend(c.links)
     return enforce_grounded_urls(parsed, allowed_urls)
 
 
@@ -1117,7 +1264,9 @@ def _cached_emails_as_dicts(label, since_days, limit):
             "sender_email": e.sender_email,
             "subject": e.subject,
             "body": e.body,
+            "post_url": e.post_url or "",
             "links": e.links or [],
+            "link_anchors": e.link_anchors or {},
             "canonical_url": e.canonical_url,
             "jev_section": e.jev_section,
             "jev_signal": e.jev_signal,
@@ -1174,18 +1323,12 @@ def next_edition_number(series_slug, digest_date):
 
 
 def _build_also_in_inbox(runner_ups):
+    """Build runner-up inbox rows using ONLY each newsletter's own canonical post_url."""
     rows = []
     for c in runner_ups:
-        url = next(
-            (
-                u
-                for u in (c.links or [])
-                if u
-                and not is_tracking_redirect_url(u)
-                and not is_junk_newsletter_url(u)
-            ),
-            "",
-        )
+        url = c.post_url or ""
+        if url and (is_tracking_redirect_url(url) or is_junk_newsletter_url(url)):
+            url = ""
         rows.append(
             {
                 "sender": c.sender,
@@ -1207,6 +1350,7 @@ def run_morning_digest_pipeline(
     use_jev=True,
     rescore=False,
     sync_gmail=True,
+    refresh_cache=False,
     include_markets=None,
     dry_run=False,
     digest_date=None,
@@ -1221,13 +1365,14 @@ def run_morning_digest_pipeline(
         label or getattr(settings, "GMAIL_NEWSLETTER_LABEL", "Newsletters")
     ).strip()
 
-    sync_stats = {"checked": False, "created": 0, "skipped_cached": 0}
+    sync_stats = {"checked": False, "created": 0, "updated": 0, "skipped_cached": 0}
     if sync_gmail:
         sync_stats = sync_newsletter_cache(
             label=target_label,
             since_days=since_days,
             unseen_only=unseen_only,
             limit=limit,
+            refresh_existing=refresh_cache,
         )
 
     cached_rows = _cached_emails_as_dicts(target_label, since_days, limit)

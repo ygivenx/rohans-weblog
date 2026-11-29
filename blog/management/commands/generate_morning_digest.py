@@ -61,6 +61,11 @@ class Command(BaseCommand):
             help="Use already-cached NewsletterEmail rows without hitting Gmail.",
         )
         parser.add_argument(
+            "--refresh-cache",
+            action="store_true",
+            help="Refresh post_url and links on already-cached emails from Gmail (keeps Jev scores).",
+        )
+        parser.add_argument(
             "--model",
             default=None,
             help="Override OpenAI model (default: gpt-6-luna or OPENAI_DIGEST_MODEL).",
@@ -82,6 +87,7 @@ class Command(BaseCommand):
                 use_jev=not options["skip_jev"],
                 rescore=options["rescore"],
                 sync_gmail=not options["no_sync"],
+                refresh_cache=options["refresh_cache"],
                 include_markets=not options["no_markets"],
                 dry_run=options["dry_run"],
                 model=options["model"],

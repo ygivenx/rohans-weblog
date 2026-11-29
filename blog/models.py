@@ -505,7 +505,9 @@ class NewsletterEmail(models.Model):
     sender_email = models.CharField(max_length=255, blank=True, db_index=True)
     subject = models.CharField(max_length=300, blank=True)
     body = models.TextField(blank=True)
+    post_url = models.CharField(max_length=500, blank=True)
     links = models.JSONField(default=list, blank=True)
+    link_anchors = models.JSONField(default=dict, blank=True)
     canonical_url = models.CharField(max_length=500, blank=True, db_index=True)
 
     # Cached Jev System One triage

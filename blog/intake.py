@@ -6,6 +6,7 @@ Every channel (HTTP API, Gmail draft, Django admin) funnels through
 the target Series has ``auto_publish`` turned on.
 """
 
+import base64
 import email
 import email.header
 import email.utils
@@ -13,6 +14,7 @@ import hashlib
 import html as html_lib
 import imaplib
 import ipaddress
+import json
 import logging
 import random
 import re
@@ -220,6 +222,8 @@ _JUNK_URL_HOSTS = (
     "media.beehiiv.com",
     "ci3.googleusercontent.com",
     "lh3.googleusercontent.com",
+    "refer.tldr.tech",
+    "advertise.tldr.tech",
 )
 
 _JUNK_URL_SUBSTRINGS = (
@@ -234,9 +238,11 @@ _JUNK_URL_SUBSTRINGS = (
     "/account",
     "/subscribe?",
     "/subscribe/",
+    "/upgrade",
     "substack.com/app",
     "substack.com/profile",
     "substack.com/chat",
+    "substack.com/@",
     "twitter.com/intent/",
     "x.com/intent/",
     "facebook.com/sharer",
@@ -280,16 +286,43 @@ _TRACKER_HOST_HINTS = (
 )
 
 
+def _decode_substack_redirect_v2(url):
+    """Decode https://substack.com/redirect/2/<base64json> offline without an HTTP call."""
+    if not url or "substack.com/redirect/2/" not in url.lower():
+        return ""
+    parts = urlsplit(url.strip())
+    seg = parts.path.split("/redirect/2/", 1)[-1].split("/", 1)[0]
+    if not seg:
+        return ""
+    # Payload may be token.sig or raw base64url JSON {"e": "https://..."}
+    b64 = seg.split(".", 1)[0]
+    pad = "=" * ((4 - len(b64) % 4) % 4)
+    try:
+        decoded = base64.urlsafe_b64decode((b64 + pad).encode("ascii"))
+        data = json.loads(decoded.decode("utf-8"))
+        target = (data.get("e") or "").strip()
+        if target.startswith(("http://", "https://")):
+            return target
+    except Exception:
+        return ""
+    return ""
+
+
 def is_junk_newsletter_url(url):
     """Return True if a URL is newsletter chrome, tracking pixel, share button, or CDN image."""
     if not url or not url.startswith(("http://", "https://")):
         return True
+    decoded = _decode_substack_redirect_v2(url)
+    if decoded:
+        url = decoded
     low = url.lower()
     if any(tok in low for tok in _JUNK_URL_SUBSTRINGS):
         return True
     parts = urlsplit(low)
     host = parts.netloc
     if any(h in host for h in _JUNK_URL_HOSTS):
+        return True
+    if parts.path.rstrip("/") in ("/subscribe", "/signup", "/advertise", "/refer"):
         return True
     if parts.path.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico")):
         return True
@@ -392,6 +425,9 @@ def unwrap_tracking_url(url, *, timeout=6, max_hops=5):
     raw = (url or "").strip()
     if not raw.startswith(("http://", "https://")):
         return ""
+    decoded_v2 = _decode_substack_redirect_v2(raw)
+    if decoded_v2:
+        raw = decoded_v2
     if not is_tracking_redirect_url(raw):
         cleaned = clean_public_url(raw)
         return "" if is_junk_newsletter_url(cleaned) else cleaned
@@ -1459,8 +1495,91 @@ def _sender_allowed(sender_email, allowlist):
     return False
 
 
+_LIST_POST_URL_RE = re.compile(r"<(https?://[^>]+)>", re.IGNORECASE)
+_PLAIN_WEB_URL_RE = re.compile(
+    r"(?:view\s+(?:this\s+post\s+)?(?:on\s+the\s+web|online|in\s+(?:your\s+)?browser)|read\s+online)"
+    r"[^\n]{0,40}?(https?://[^\s<>)\"']+)",
+    re.IGNORECASE,
+)
+_CHROME_ANCHOR_RE = re.compile(
+    r"^(?:"
+    r"subscribe(?:\s+here|\s+now)?|sign\s*up|upgrade(?:\s+to\s+paid)?|"
+    r"unsubscribe|manage\s+(?:your\s+)?subscription|preferences|"
+    r"read\s+in\s+app|open\s+in\s+app|get\s+the\s+app|download\s+the\s+app|"
+    r"share|like|comment|restack|forward|advertise|sponsor(?:\s+us)?|"
+    r"refer\s+a\s+friend|listen\s+(?:now|to\s+this\s+post)|start\s+writing"
+    r")$",
+    re.IGNORECASE,
+)
+_WEB_VERSION_ANCHOR_RE = re.compile(
+    r"^(?:view\s+(?:this\s+post\s+)?(?:on\s+the\s+web|online|in\s+(?:your\s+)?browser)|"
+    r"read\s+(?:online|on\s+the\s+web|in\s+browser|full\s+story)|web\s+version)$",
+    re.IGNORECASE,
+)
+
+
+def _extract_list_post_url(msg):
+    """Extract canonical web post URL from RFC 2369 List-Post header (e.g. Substack)."""
+    raw = (msg.get("List-Post") or "").strip()
+    if not raw:
+        return ""
+    for match in _LIST_POST_URL_RE.findall(raw):
+        cleaned = clean_public_url(match.strip())
+        if cleaned and not is_junk_newsletter_url(cleaned):
+            return cleaned
+    return ""
+
+
+def _extract_html_links_and_web_url(html_src, subject=""):
+    """
+    Parse HTML anchors to capture (web_version_url, anchor_map {url: label}).
+    Skips newsletter chrome buttons and decodes Substack redirect/2 offline.
+    """
+    if not html_src:
+        return "", {}
+    norm_subj = re.sub(r"[^a-z0-9]+", " ", (subject or "").lower()).strip()
+    web_url = ""
+    anchors = {}
+    for raw_href, inner in _ANCHOR_RE.findall(html_src):
+        href = html_lib.unescape(raw_href).strip().rstrip(".,;:)]}")
+        href = GMAIL_REDIRECT_RE.sub(_unwrap_gmail_redirect, href)
+        decoded_v2 = _decode_substack_redirect_v2(href)
+        if decoded_v2:
+            href = decoded_v2
+        label = _ANY_TAG_RE.sub("", inner or "")
+        label = re.sub(r"\s+", " ", html_lib.unescape(label)).strip()
+
+        if _WEB_VERSION_ANCHOR_RE.match(label):
+            cand = href if is_tracking_redirect_url(href) else clean_public_url(href)
+            if cand and not is_junk_newsletter_url(cand) and not web_url:
+                web_url = cand
+            continue
+
+        if _CHROME_ANCHOR_RE.match(label):
+            continue
+        if is_junk_newsletter_url(href):
+            continue
+
+        norm_url = href if is_tracking_redirect_url(href) else clean_public_url(href)
+        if not norm_url:
+            continue
+
+        # Subject-matching anchor is a strong signal for the post's own web edition
+        if not web_url and norm_subj and len(norm_subj) >= 12 and label:
+            norm_lbl = re.sub(r"[^a-z0-9]+", " ", label.lower()).strip()
+            if norm_lbl and (norm_lbl in norm_subj or norm_subj in norm_lbl):
+                web_url = norm_url
+
+        if norm_url not in anchors:
+            anchors[norm_url] = label[:140]
+        elif not anchors[norm_url] and label:
+            anchors[norm_url] = label[:140]
+
+    return web_url, anchors
+
+
 def parse_newsletter_email(msg):
-    """Extract clean structured content from a newsletter email."""
+    """Extract clean structured content, canonical post_url, and labeled cited links from a newsletter email."""
     subject = _decode_header_value(msg.get("Subject", ""))
     sender_name, sender_email = email.utils.parseaddr(msg.get("From", ""))
     sender_name = _decode_header_value(sender_name) or sender_email
@@ -1470,25 +1589,62 @@ def parse_newsletter_email(msg):
     when = (parsed_dt or timezone.now()).date().isoformat()
 
     plain = _plain_text_body(msg).strip()
-    if len(plain) < 120:
-        html_src = _html_body(msg)
-        if html_src:
-            plain = _html_to_clean_text(html_src)
+    html_src = _html_body(msg)
+    if len(plain) < 120 and html_src:
+        plain = _html_to_clean_text(html_src)
 
-    # Extract URLs before stripping redirect wrappers so downstream can unwrap them cleanly
-    unwrapped_gmail = GMAIL_REDIRECT_RE.sub(_unwrap_gmail_redirect, plain)
-    raw_urls = list(dict.fromkeys(_URL_RE.findall(unwrapped_gmail)))
-    direct_urls = []
-    tracker_urls = []
-    for u in raw_urls:
+    # 1. Determine the newsletter's OWN canonical web post URL (strict priority)
+    post_url = _extract_list_post_url(msg)
+    unwrapped_plain = GMAIL_REDIRECT_RE.sub(_unwrap_gmail_redirect, plain)
+    if not post_url:
+        m_web = _PLAIN_WEB_URL_RE.search(unwrapped_plain[:600])
+        if m_web:
+            cand = m_web.group(1).rstrip(".,;:)]}")
+            decoded_v2 = _decode_substack_redirect_v2(cand)
+            if decoded_v2:
+                cand = decoded_v2
+            cand = cand if is_tracking_redirect_url(cand) else clean_public_url(cand)
+            if cand and not is_junk_newsletter_url(cand):
+                post_url = cand
+
+    # 2. Always parse HTML anchors so link labels and HTML-only links are preserved
+    html_web_url, html_anchors = _extract_html_links_and_web_url(html_src, subject)
+    if not post_url and html_web_url:
+        post_url = html_web_url
+
+    # 3. Combine HTML anchor links (preserving label & reading order) with any plain-text links
+    link_anchors = {}
+    cited_links = []
+    seen = set()
+    post_norm = post_url.rstrip("/") if post_url else ""
+
+    def _add_link(u, label=""):
         u_clean = u.rstrip(".,;:)]}")
+        decoded_v2 = _decode_substack_redirect_v2(u_clean)
+        if decoded_v2:
+            u_clean = decoded_v2
         if is_junk_newsletter_url(u_clean):
-            continue
-        if is_tracking_redirect_url(u_clean):
-            tracker_urls.append(u_clean)
-        else:
-            direct_urls.append(clean_public_url(u_clean))
-    links = list(dict.fromkeys([*direct_urls, *tracker_urls]))[:25]
+            return
+        norm = (
+            u_clean if is_tracking_redirect_url(u_clean) else clean_public_url(u_clean)
+        )
+        if not norm:
+            return
+        if post_norm and norm.rstrip("/") == post_norm:
+            return
+        if norm not in seen:
+            seen.add(norm)
+            cited_links.append(norm)
+        if label and (norm not in link_anchors or not link_anchors[norm]):
+            link_anchors[norm] = label[:140]
+
+    for u, lbl in html_anchors.items():
+        _add_link(u, lbl)
+    for u in _URL_RE.findall(unwrapped_plain):
+        _add_link(u, "")
+
+    links = cited_links[:35]
+    trimmed_anchors = {u: link_anchors[u] for u in links if link_anchors.get(u)}
 
     cleaned = strip_newsletter_boilerplate(clean_body(plain))
     msg_id = (msg.get("Message-ID") or "").strip() or hashlib.sha256(
@@ -1502,7 +1658,9 @@ def parse_newsletter_email(msg):
         "sender_email": sender_email.lower(),
         "subject": clean_body(subject) or "(No subject)",
         "body": cleaned[:40_000],
+        "post_url": post_url[:500],
         "links": links,
+        "link_anchors": trimmed_anchors,
     }
 
 

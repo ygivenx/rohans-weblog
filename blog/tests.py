@@ -1066,3 +1066,131 @@ class MonetizationTests(TestCase):
         self.assertContains(
             series_resp, "Trainium3 Challenges Nvidia on Margin and Lean Checks Riemann"
         )
+
+    def test_newsletter_post_url_html_anchors_and_outlet_mismatch_guard(self):
+        import base64
+        import email as py_email
+
+        from .intake import parse_newsletter_email
+        from .morning_digest import (
+            Candidate,
+            _build_also_in_inbox,
+            enforce_grounded_urls,
+        )
+
+        # Substack redirect/2 encoding a /subscribe URL should be dropped as junk
+        sub_b64 = base64.urlsafe_b64encode(
+            b'{"e":"https://www.noahpinion.blog/subscribe?utm_source=email"}'
+        ).decode()
+        raw_msg = py_email.message_from_string(
+            "From: Noahpinion <noahpinion@substack.com>\r\n"
+            "Subject: The coming age of sodium-ion batteries\r\n"
+            "Date: Fri, 27 Nov 2026 08:00:00 -0800\r\n"
+            "List-Post: <https://www.noahpinion.blog/p/the-coming-age-of-sodium-ion-batteries>\r\n"
+            "MIME-Version: 1.0\r\n"
+            'Content-Type: multipart/alternative; boundary="bnd"\r\n\r\n'
+            "--bnd\r\n"
+            "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+            "View this post on the web at https://www.noahpinion.blog/p/the-coming-age-of-sodium-ion-batteries\r\n\r\n"
+            + (
+                "Substantive analysis of grid storage economics and sodium-ion cells. "
+                * 6
+            )
+            + "\r\n--bnd\r\n"
+            "Content-Type: text/html; charset=utf-8\r\n\r\n"
+            f"<html><body><a href='https://substack.com/redirect/2/{sub_b64}'>Subscribe</a>"
+            "<p>See <a href='https://earthenergylog.com/articles/lfp-vs-sodium-ion-2026?utm_source=x'>"
+            "Earth Energy Log cost breakdown</a>.</p></body></html>\r\n"
+            "--bnd--\r\n"
+        )
+        parsed = parse_newsletter_email(raw_msg)
+        self.assertEqual(
+            parsed["post_url"],
+            "https://www.noahpinion.blog/p/the-coming-age-of-sodium-ion-batteries",
+        )
+        # HTML cited link extracted with anchor label even though text/plain >= 120 chars
+        self.assertIn(
+            "https://earthenergylog.com/articles/lfp-vs-sodium-ion-2026",
+            parsed["links"],
+        )
+        self.assertEqual(
+            parsed["link_anchors"][
+                "https://earthenergylog.com/articles/lfp-vs-sodium-ion-2026"
+            ],
+            "Earth Energy Log cost breakdown",
+        )
+        # Subscribe redirect/2 dropped
+        self.assertFalse(any("subscribe" in u for u in parsed["links"]))
+
+        # Inbox rows use ONLY post_url, never random body citations
+        inbox_rows = _build_also_in_inbox(
+            [
+                Candidate(
+                    id="r1",
+                    date="2026-11-28",
+                    sender="Dwarkesh Patel",
+                    sender_email="d@dwarkesh.com",
+                    subject="Daniel Kokotajlo & Ege Erdil",
+                    body="...",
+                    post_url="https://www.dwarkesh.com/p/daniel-kokotajlo-ege-erdil",
+                    links=["https://www.dwarkesh.com/p/unrelated-old-episode"],
+                ),
+                Candidate(
+                    id="r2",
+                    date="2026-11-28",
+                    sender="Chartsarefun",
+                    sender_email="a@chartsarefun.com",
+                    subject="Weekend Chart Patterns",
+                    body="...",
+                    post_url="",
+                    links=["https://www.bbc.com/news/articles/unrelated"],
+                ),
+            ]
+        )
+        self.assertEqual(
+            inbox_rows[0]["url"],
+            "https://www.dwarkesh.com/p/daniel-kokotajlo-ege-erdil",
+        )
+        self.assertEqual(inbox_rows[1]["url"], "")
+
+        # Outlet mismatch guard clears wrong-domain links on major outlets
+        checked = enforce_grounded_urls(
+            {
+                "sections": [
+                    {
+                        "heading": "Science",
+                        "items": [
+                            {
+                                "title": "Pig kidney milestone",
+                                "url": "https://www.notboring.co/p/weekly-dose-of-optimism-221",
+                                "sources": [
+                                    {
+                                        "name": "Not Boring",
+                                        "url": "https://www.notboring.co/p/weekly-dose-of-optimism-221",
+                                    },
+                                    {
+                                        "name": "The New York Times",
+                                        "url": "https://www.notboring.co/p/weekly-dose-of-optimism-221",
+                                    },
+                                    {
+                                        "name": "Reuters",
+                                        "url": "https://www.reuters.com/business/test/",
+                                    },
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            },
+            [
+                "https://www.notboring.co/p/weekly-dose-of-optimism-221",
+                "https://www.reuters.com/business/test/",
+            ],
+        )
+        srcs = checked["sections"][0]["items"][0]["sources"]
+        self.assertEqual(
+            srcs[0]["url"],
+            "https://www.notboring.co/p/weekly-dose-of-optimism-221",
+        )
+        self.assertEqual(srcs[1]["url"], "")  # NYT cannot link to notboring.co
+        self.assertEqual(srcs[2]["url"], "https://www.reuters.com/business/test/")
