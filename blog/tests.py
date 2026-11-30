@@ -646,12 +646,20 @@ class MonetizationTests(TestCase):
     def test_morning_digest_jev_triage_dedupe_and_grounding(
         self, mock_fetch, mock_jev, mock_openai
     ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
         from .models import Digest, Series
         from .morning_digest import (
             enforce_grounded_urls,
             prepare_story_text,
             run_morning_digest_pipeline,
         )
+
+        today_date = timezone.now().date()
+        today_iso = today_date.isoformat()
+        tomorrow_iso = (today_date + timedelta(days=1)).isoformat()
 
         Series.objects.create(
             name="Morning Digest", slug="morning-digest", auto_publish=False
@@ -664,7 +672,7 @@ class MonetizationTests(TestCase):
             "newsletters": [
                 {
                     "id": "m1",
-                    "date": "2026-11-28",
+                    "date": today_iso,
                     "sender": "Interconnects",
                     "sender_email": "n@interconnects.ai",
                     "subject": "RLVR Scaling Laws",
@@ -673,7 +681,7 @@ class MonetizationTests(TestCase):
                 },
                 {
                     "id": "m2",
-                    "date": "2026-11-28",
+                    "date": today_iso,
                     "sender": "Import AI",
                     "sender_email": "n@importai.net",
                     "subject": "RLVR Scaling Laws recap",
@@ -682,7 +690,7 @@ class MonetizationTests(TestCase):
                 },
                 {
                     "id": "m3",
-                    "date": "2026-11-28",
+                    "date": today_iso,
                     "sender": "Promo Co",
                     "sender_email": "ads@promo.example",
                     "subject": "50% off webinar!",
@@ -740,7 +748,7 @@ class MonetizationTests(TestCase):
         }
 
         with patch.dict("os.environ", {"JEV_API_KEY": "jev-test-key"}):
-            result = run_morning_digest_pipeline(since_days=1, digest_date="2026-11-28")
+            result = run_morning_digest_pipeline(since_days=1, digest_date=today_iso)
 
         self.assertEqual(result["status"], "submitted")
         self.assertEqual(result["sync"]["created"], 3)
@@ -750,7 +758,10 @@ class MonetizationTests(TestCase):
         self.assertEqual(result["jev_called"], 2)
         digest = Digest.objects.get(pk=result["digest_id"])
         self.assertEqual(digest.status, Digest.STATUS_DRAFT)
-        self.assertEqual(digest.title, "Morning Digest \u2014 November 28, 2026")
+        self.assertEqual(
+            digest.title,
+            f"Morning Digest \u2014 {today_date.strftime('%B')} {today_date.day}, {today_date.year}",
+        )
         self.assertIn("## AI", digest.body_md)
         self.assertIn("## The through-line", digest.body_md)
 
@@ -758,7 +769,7 @@ class MonetizationTests(TestCase):
         mock_jev.reset_mock()
         with patch.dict("os.environ", {"JEV_API_KEY": "jev-test-key"}):
             res2 = run_morning_digest_pipeline(
-                since_days=1, digest_date="2026-11-29", sync_gmail=False, dry_run=True
+                since_days=1, digest_date=tomorrow_iso, sync_gmail=False, dry_run=True
             )
         self.assertEqual(res2["jev_called"], 0)
         mock_jev.assert_not_called()
@@ -1194,3 +1205,26 @@ class MonetizationTests(TestCase):
         )
         self.assertEqual(srcs[1]["url"], "")  # NYT cannot link to notboring.co
         self.assertEqual(srcs[2]["url"], "https://www.reuters.com/business/test/")
+
+    def test_morning_digest_scheduler_never_skips_day_on_subsecond_wakeup(self):
+        from datetime import datetime, timezone as dt_timezone
+
+        from blog.management.commands.run_morning_digest_scheduler import (
+            MAX_SLEEP_SECONDS,
+            _seconds_until_next_run,
+        )
+
+        # Just before 14:00:00 UTC -> wakes past 14:00:05 UTC, never sleeps 24h
+        just_before = datetime(2026, 11, 30, 13, 59, 59, 800000, tzinfo=dt_timezone.utc)
+        wait_before = _seconds_until_next_run(14, now=just_before, already_exists=False)
+        self.assertGreaterEqual(wait_before, 6)
+        self.assertLessEqual(wait_before, 10)
+
+        # Just past 14:00:00 UTC when today's digest still does not exist -> short retry, never 24h
+        just_after = datetime(2026, 11, 30, 14, 0, 0, 50000, tzinfo=dt_timezone.utc)
+        wait_missing = _seconds_until_next_run(14, now=just_after, already_exists=False)
+        self.assertEqual(wait_missing, 60)
+
+        # Already published today -> caps sleep at heartbeat interval
+        wait_done = _seconds_until_next_run(14, now=just_after, already_exists=True)
+        self.assertEqual(wait_done, MAX_SLEEP_SECONDS)

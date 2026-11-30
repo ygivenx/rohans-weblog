@@ -1706,7 +1706,7 @@ def fetch_newsletters_from_gmail(
     def _run_imap_session():
         newsletters = []
         skipped_cached = 0
-        imap = imaplib.IMAP4_SSL("imap.gmail.com", 993)
+        imap = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=30)
         try:
             imap.login(user, password)
             quoted_label = f'"{target_label}"'
