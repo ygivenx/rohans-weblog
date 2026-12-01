@@ -1,0 +1,34 @@
+description: Cache Gmail newsletters, triage with Jev, and publish the daily Morning Digest edition.
+schedule: "0 6 * * *"
+catchup_window: "2h"
+overlap_policy: skip
+tags:
+  - digest
+  - daily
+  - ai
+working_dir: /app
+max_active_runs: 1
+hist_retention_days: 60
+params:
+  - DAYS: "1"
+  - EXTRA_ARGS: ""
+steps:
+  - name: generate
+    run: python manage.py generate_morning_digest --days "${DAYS}" ${EXTRA_ARGS}
+    retry_policy:
+      limit: 3
+      interval_sec: 300
+  - name: verify
+    depends:
+      - generate
+    run: |
+      python -c "
+      import os, django
+      os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'rohans_weblog.settings')
+      django.setup()
+      from blog.models import Digest
+      d = Digest.objects.filter(series__slug='morning-digest').order_by('-published_at', '-id').first()
+      if not d:
+          raise SystemExit('No Morning Digest found')
+      print(f'Edition #{d.issue_number}: {d.title} (published={d.is_published}, url=/digests/{d.series.slug}/{d.slug}/)')
+      "

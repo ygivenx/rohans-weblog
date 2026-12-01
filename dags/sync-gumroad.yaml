@@ -1,0 +1,16 @@
+description: Sync Gumroad products into ProductUpdate and mirrored FeedItems.
+schedule: "*/15 * * * *"
+catchup_window: "1m"
+overlap_policy: skip
+tags:
+  - sync
+  - products
+working_dir: /app
+max_active_runs: 1
+hist_retention_days: 7
+steps:
+  - name: sync_gumroad
+    run: python manage.py sync_gumroad_products
+    retry_policy:
+      limit: 1
+      interval_sec: 60

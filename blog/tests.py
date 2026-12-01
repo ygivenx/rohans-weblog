@@ -1228,3 +1228,104 @@ class MonetizationTests(TestCase):
         # Already published today -> caps sleep at heartbeat interval
         wait_done = _seconds_until_next_run(14, now=just_after, already_exists=True)
         self.assertEqual(wait_done, MAX_SLEEP_SECONDS)
+
+
+@override_settings(STORAGES=TEST_STORAGES)
+class StaffAuthCheckTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        self.regular_user = User.objects.create_user(
+            username="reader", password="password123"
+        )
+        self.staff_only_user = User.objects.create_user(
+            username="editor", password="password123", is_staff=True
+        )
+        self.inactive_superuser = User.objects.create_superuser(
+            username="retired-admin",
+            email="retired@example.com",
+            password="password123",
+            is_active=False,
+        )
+        self.superuser = User.objects.create_superuser(
+            username="owner",
+            email="owner@example.com",
+            password="password123",
+        )
+
+    def test_anonymous_user_gets_401(self):
+        resp = self.client.get(reverse("staff_auth_check"))
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(resp["Cache-Control"], "no-store")
+
+    def test_regular_and_staff_non_superuser_get_401(self):
+        self.client.force_login(self.regular_user)
+        resp = self.client.get(reverse("staff_auth_check"))
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(resp["Cache-Control"], "no-store")
+
+        self.client.force_login(self.staff_only_user)
+        resp = self.client.get(reverse("staff_auth_check"))
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(resp["Cache-Control"], "no-store")
+
+    def test_inactive_superuser_gets_401(self):
+        self.client.force_login(self.inactive_superuser)
+        resp = self.client.get(reverse("staff_auth_check"))
+        self.assertEqual(resp.status_code, 401)
+
+    def test_active_superuser_gets_204(self):
+        self.client.force_login(self.superuser)
+        resp = self.client.get(reverse("staff_auth_check"))
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp["Cache-Control"], "no-store")
+
+    def test_post_method_not_allowed(self):
+        self.client.force_login(self.superuser)
+        resp = self.client.post(reverse("staff_auth_check"))
+        self.assertEqual(resp.status_code, 405)
+
+
+class DaguDagConfigTests(TestCase):
+    EXPECTED_DAGS = (
+        "morning-digest.yaml",
+        "hackerstack-daily.yaml",
+        "sync-gumroad.yaml",
+        "sync-briefing-email.yaml",
+        "postgres-backup.yaml",
+    )
+
+    def test_all_expected_dags_are_well_formed(self):
+        import yaml
+        from django.conf import settings
+        from hackerstack.daily import STEP_NAMES
+
+        dags_dir = settings.BASE_DIR / "dags"
+        self.assertTrue(dags_dir.is_dir())
+
+        for filename in self.EXPECTED_DAGS:
+            path = dags_dir / filename
+            self.assertTrue(path.is_file(), f"Missing DAG file: {filename}")
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            self.assertIsInstance(data, dict)
+            self.assertTrue(data.get("schedule"), f"Missing schedule in {filename}")
+            self.assertEqual(data.get("working_dir"), "/app")
+            self.assertEqual(data.get("max_active_runs"), 1)
+            self.assertTrue(data.get("catchup_window"))
+            steps = data.get("steps") or []
+            self.assertTrue(steps, f"No steps defined in {filename}")
+            for step in steps:
+                self.assertIn("run", step, f"Step missing 'run' in {filename}: {step}")
+                self.assertNotIn(
+                    "command",
+                    step,
+                    f"Step uses deprecated 'command' key in {filename}: {step}",
+                )
+
+        hs = yaml.safe_load(
+            (dags_dir / "hackerstack-daily.yaml").read_text(encoding="utf-8")
+        )
+        step_names = [s["name"] for s in hs["steps"]]
+        for expected_step in STEP_NAMES:
+            self.assertIn(expected_step, step_names)

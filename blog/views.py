@@ -21,7 +21,7 @@ from django.utils.feedgenerator import Rss201rev2Feed
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.text import get_valid_filename
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 
 from .art_gallery import get_featured_artwork
 from .intake import (
@@ -738,3 +738,15 @@ def sponsor_click(request, pk):
     sponsor = get_object_or_404(Sponsor, pk=pk, is_active=True)
     Sponsor.objects.filter(pk=sponsor.pk).update(click_count=F("click_count") + 1)
     return redirect(sponsor.url)
+
+
+@require_http_methods(["GET", "HEAD"])
+def staff_auth_check(request):
+    """Internal nginx auth_request endpoint gating /jobs/ behind Django superuser login."""
+    user = getattr(request, "user", None)
+    if user and user.is_authenticated and user.is_active and user.is_superuser:
+        response = HttpResponse(status=204)
+    else:
+        response = HttpResponse(status=401)
+    response["Cache-Control"] = "no-store"
+    return response

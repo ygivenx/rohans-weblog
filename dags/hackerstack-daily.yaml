@@ -1,0 +1,66 @@
+description: Resumable, budget-bounded daily HackerStack collection, page fetch, and LLM review pipeline.
+schedule: "CRON_TZ=UTC 5 0 * * *"
+catchup_window: "2h"
+overlap_policy: skip
+tags:
+  - hackerstack
+  - daily
+working_dir: /app
+max_active_runs: 1
+hist_retention_days: 30
+params:
+  - FORCE_FLAG: ""
+steps:
+  - name: bootstrap
+    run: |
+      python manage.py seed_hackerstack
+      python manage.py load_snapshot || true
+  - name: history
+    depends:
+      - bootstrap
+    run: python manage.py run_daily_job --step history ${FORCE_FLAG}
+    retry_policy:
+      limit: 2
+      interval_sec: 600
+    continue_on:
+      failure: true
+  - name: recent
+    depends:
+      - history
+    run: python manage.py run_daily_job --step recent ${FORCE_FLAG}
+    retry_policy:
+      limit: 2
+      interval_sec: 600
+    continue_on:
+      failure: true
+  - name: pages
+    depends:
+      - recent
+    run: python manage.py run_daily_job --step pages ${FORCE_FLAG}
+    retry_policy:
+      limit: 2
+      interval_sec: 600
+    continue_on:
+      failure: true
+  - name: review
+    depends:
+      - pages
+    run: python manage.py run_daily_job --step review ${FORCE_FLAG}
+    retry_policy:
+      limit: 2
+      interval_sec: 600
+    continue_on:
+      failure: true
+  - name: second_opinion
+    depends:
+      - review
+    run: python manage.py run_daily_job --step second_opinion ${FORCE_FLAG}
+    retry_policy:
+      limit: 2
+      interval_sec: 600
+    continue_on:
+      failure: true
+  - name: status
+    depends:
+      - second_opinion
+    run: python manage.py run_daily_job --status

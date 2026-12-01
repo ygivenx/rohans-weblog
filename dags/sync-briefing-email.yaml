@@ -1,0 +1,16 @@
+description: Poll Gmail for auto-publish daily briefing emails and upsert DailyBriefing records.
+schedule: "*/15 * * * *"
+catchup_window: "1m"
+overlap_policy: skip
+tags:
+  - sync
+  - email
+working_dir: /app
+max_active_runs: 1
+hist_retention_days: 7
+steps:
+  - name: sync_briefing
+    run: python manage.py sync_briefing_email
+    retry_policy:
+      limit: 1
+      interval_sec: 60

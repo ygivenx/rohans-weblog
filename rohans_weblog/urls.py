@@ -18,7 +18,7 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, include
 from django.views.generic import RedirectView
-from blog.views import martor_local_uploader
+from blog.views import martor_local_uploader, staff_auth_check
 
 urlpatterns = [
     path(
@@ -26,6 +26,7 @@ urlpatterns = [
         RedirectView.as_view(url="/static/icons/favicon.png", permanent=False),
         name="favicon",
     ),
+    path("_auth/staff/", staff_auth_check, name="staff_auth_check"),
     path("admin/", admin.site.urls),
     path("hackerstack/", include("hackerstack.urls")),
     path("martor/uploader/", martor_local_uploader, name="martor_uploader"),

@@ -1,0 +1,34 @@
+description: Dump PostgreSQL database to gzipped SQL archive and prune backups older than 14 days.
+schedule: "0 2 * * *"
+catchup_window: "2h"
+overlap_policy: skip
+tags:
+  - ops
+  - backup
+  - database
+working_dir: /app
+shell: /bin/bash
+max_active_runs: 1
+hist_retention_days: 30
+steps:
+  - name: dump_database
+    run: |
+      set -euo pipefail
+      ts=$(date -u +%Y%m%dT%H%M%SZ)
+      tmp="/backups/.weblog-${ts}.sql.gz.tmp"
+      out="/backups/weblog-${ts}.sql.gz"
+      pg_dump --no-owner --no-acl | gzip -c > "${tmp}"
+      test -s "${tmp}"
+      mv "${tmp}" "${out}"
+      ls -lh "${out}"
+    retry_policy:
+      limit: 2
+      interval_sec: 120
+  - name: prune_old_backups
+    depends:
+      - dump_database
+    run: |
+      set -euo pipefail
+      find /backups -maxdepth 1 -name 'weblog-*.sql.gz' -mtime +14 -delete
+      find /backups -maxdepth 1 -name '.weblog-*.sql.gz.tmp' -mtime +1 -delete
+      ls -lh /backups/weblog-*.sql.gz | tail -n 10
