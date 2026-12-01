@@ -1,4 +1,5 @@
 {% extends 'blog/base.html' %}
+{% load outbound_links %}
 
 {% block title %}{{ item.title|default:"Feed Item" }}{% endblock %}
 
@@ -23,7 +24,7 @@
 
     {% if item.url %}
     <p class="mt-12">
-        <a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.url }}</a>
+        <a href="{{ item.url|outbound_url }}" target="_blank" rel="noopener" data-outbound="feed">{{ item.url }}</a>
     </p>
     {% endif %}
 

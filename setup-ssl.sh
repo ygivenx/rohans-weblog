@@ -28,7 +28,8 @@ docker compose exec -T certbot certbot certonly \
     --agree-tos \
     --no-eff-email \
     -d "$DOMAIN" \
-    -d "www.$DOMAIN"
+    -d "www.$DOMAIN" \
+    -d "stats.$DOMAIN"
 
 # Step 3: restore HTTPS-enabled nginx config.
 mv "$BACKUP_FILE" nginx.conf

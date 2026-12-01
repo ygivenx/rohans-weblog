@@ -1,4 +1,5 @@
 {% extends 'blog/base.html' %}
+{% load outbound_links %}
 
 {% block title %}Bookmarks{% endblock %}
 
@@ -12,11 +13,11 @@
             <div class="post-date">
                 {{ bookmark.created_date|date:"jS F Y" }}
                 {% if bookmark.via_url %}
-                    &mdash; via <a href="{{ bookmark.via_url }}" target="_blank" rel="noopener noreferrer">link</a>
+                    &mdash; via <a href="{{ bookmark.via_url|outbound_url }}" target="_blank" rel="noopener" data-outbound="bookmarks">link</a>
                 {% endif %}
             </div>
             <h3 class="post-title">
-                <a href="{{ bookmark.url }}" target="_blank" rel="noopener noreferrer">{{ bookmark.title }}</a>
+                <a href="{{ bookmark.url|outbound_url }}" target="_blank" rel="noopener" data-outbound="bookmarks">{{ bookmark.title }}</a>
             </h3>
             {% if bookmark.description %}
             <div class="post-excerpt">{{ bookmark.description }}</div>

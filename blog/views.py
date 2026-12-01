@@ -37,8 +37,11 @@ from .models import (
     TIL,
     Bookmark,
     FeedItem,
+    Inquiry,
+    OutboundClick,
     Tag,
     ProductUpdate,
+    ReferralLink,
     DailyBriefing,
     Digest,
     Series,
@@ -52,6 +55,9 @@ from .product_updates import (
 )
 from .search import search_content
 from .utils import (
+    add_ref_param,
+    extract_internal_path,
+    is_bot_request,
     render_markdown,
     POSTS_PER_PAGE,
     TILS_PER_PAGE,
@@ -300,7 +306,18 @@ def tag_detail(request, slug):
 
 def about(request):
     """Display the about page."""
-    return render(request, "blog/about.html")
+    valid_topics = {key for key, _ in Inquiry.TOPIC_CHOICES}
+    selected_topic = request.GET.get("topic", "").strip()
+    if selected_topic not in valid_topics:
+        selected_topic = Inquiry.TOPIC_EVAL_AUDIT
+    return render(
+        request,
+        "blog/about.html",
+        {
+            "inquiry_topics": Inquiry.TOPIC_CHOICES,
+            "selected_topic": selected_topic,
+        },
+    )
 
 
 def products_list(request):
@@ -733,11 +750,169 @@ def subscribe(request):
     return redirect(f"{next_url}{sep}subscribed=1")
 
 
+def _record_outbound_click(request, target_type: str, target_key: str, dest_url: str):
+    """Persist a privacy-preserving click event for non-bot requests."""
+    OutboundClick.objects.create(
+        target_type=target_type,
+        target_key=target_key[:200],
+        destination_url=dest_url[:2000],
+        source_path=extract_internal_path(request),
+    )
+
+
 def sponsor_click(request, pk):
     """Increment sponsor click counter and redirect to sponsor destination."""
     sponsor = get_object_or_404(Sponsor, pk=pk, is_active=True)
-    Sponsor.objects.filter(pk=sponsor.pk).update(click_count=F("click_count") + 1)
-    return redirect(sponsor.url)
+    dest = add_ref_param(sponsor.url)
+    if not is_bot_request(request):
+        Sponsor.objects.filter(pk=sponsor.pk).update(click_count=F("click_count") + 1)
+        _record_outbound_click(
+            request,
+            OutboundClick.TARGET_SPONSOR,
+            f"{sponsor.pk}:{sponsor.name}",
+            dest,
+        )
+    response = redirect(dest)
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def product_click(request, pk):
+    """Increment product click counter and redirect to Gumroad/GitHub destination."""
+    product = get_object_or_404(ProductUpdate, pk=pk, is_visible=True)
+    dest = add_ref_param(product.url)
+    if not is_bot_request(request):
+        ProductUpdate.objects.filter(pk=product.pk).update(
+            click_count=F("click_count") + 1
+        )
+        _record_outbound_click(
+            request,
+            OutboundClick.TARGET_PRODUCT,
+            f"{product.pk}:{product.title}",
+            dest,
+        )
+    response = redirect(dest)
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def referral_click(request, slug):
+    """First-party /go/<slug>/ referral redirect with click ledger."""
+    link = get_object_or_404(ReferralLink, slug=slug, is_active=True)
+    dest = add_ref_param(link.destination_url)
+    if not is_bot_request(request):
+        ReferralLink.objects.filter(pk=link.pk).update(click_count=F("click_count") + 1)
+        _record_outbound_click(
+            request,
+            OutboundClick.TARGET_REFERRAL,
+            link.slug,
+            dest,
+        )
+    response = redirect(dest)
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def uses_page(request):
+    """Public /uses/ stack & tools page backed by featured ReferralLinks."""
+    links = list(
+        ReferralLink.objects.filter(is_active=True, show_on_uses=True).order_by(
+            "category", "name"
+        )
+    )
+    grouped = []
+    by_cat = {}
+    for link in links:
+        by_cat.setdefault(link.category, []).append(link)
+    for key, label in ReferralLink.CATEGORY_CHOICES:
+        if key in by_cat:
+            grouped.append({"label": label, "links": by_cat[key]})
+    has_affiliates = any(link.is_affiliate for link in links)
+    return render(
+        request,
+        "blog/uses.html",
+        {
+            "groups": grouped,
+            "has_affiliates": has_affiliates,
+        },
+    )
+
+
+def sponsor_page(request):
+    """Lightweight media kit & sponsorship overview page."""
+    stats = cache.get("blog:sponsor_page_stats")
+    if stats is None:
+        from hackerstack.models import Resource
+
+        stats = {
+            "post_count": BlogPost.objects.filter(is_published=True).count(),
+            "digest_count": Digest.objects.filter(
+                status=Digest.STATUS_PUBLISHED
+            ).count(),
+            "hackerstack_count": Resource.objects.filter(is_active=True).count(),
+            "subscriber_count": Subscriber.objects.filter(is_active=True).count(),
+        }
+        cache.set("blog:sponsor_page_stats", stats, 300)
+    return render(request, "blog/sponsor.html", {"stats": stats})
+
+
+@require_POST
+def inquire(request):
+    """Capture a work-with-me or sponsorship inquiry (JSON or standard POST)."""
+    wants_json = "application/json" in request.headers.get("Accept", "")
+
+    # Honeypot: silently succeed for bots filling hidden field
+    if request.POST.get("website", "").strip():
+        if wants_json:
+            return JsonResponse(
+                {"ok": True, "message": "Thanks — I'll get back to you soon."}
+            )
+        return redirect("/about/?inquired=1#work-with-me")
+
+    name = request.POST.get("name", "").strip()[:120]
+    email = request.POST.get("email", "").strip().lower()
+    company = request.POST.get("company", "").strip()[:120]
+    topic = request.POST.get("topic", "").strip()
+    message = request.POST.get("message", "").strip()[:4000]
+    source_page = request.POST.get("source_page", "").strip()[:200]
+
+    valid_topics = {key for key, _ in Inquiry.TOPIC_CHOICES}
+    if topic not in valid_topics:
+        topic = Inquiry.TOPIC_OTHER
+
+    error_msg = None
+    if not name:
+        error_msg = "Please enter your name."
+    else:
+        try:
+            validate_email(email)
+        except ValidationError:
+            error_msg = "Please enter a valid email address."
+    if not error_msg and len(message) < 10:
+        error_msg = "Please share a short note about what you're working on."
+
+    if error_msg:
+        if wants_json:
+            return JsonResponse({"ok": False, "error": error_msg}, status=400)
+        return redirect("/about/?inquiry_error=1#work-with-me")
+
+    Inquiry.objects.create(
+        name=name,
+        email=email,
+        company=company,
+        topic=topic,
+        message=message,
+        source_page=source_page or extract_internal_path(request),
+    )
+
+    if wants_json:
+        return JsonResponse(
+            {
+                "ok": True,
+                "message": "Got it — thanks for reaching out. I'll reply by email.",
+            }
+        )
+    return redirect("/about/?inquired=1#work-with-me")
 
 
 @require_http_methods(["GET", "HEAD"])

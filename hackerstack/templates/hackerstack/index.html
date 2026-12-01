@@ -1,5 +1,5 @@
 {% extends 'blog/base.html' %}
-{% load static %}
+{% load static outbound_links %}
 {% block title %}HackerStack — Rohan's Weblog{% endblock %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'hackerstack/catalog.css' %}">{% endblock %}
 {% block content %}
@@ -34,14 +34,14 @@
     {% for resource in page %}
     <li class="hs-result">
       <div class="hs-result-top"><div class="hs-tags"><span>{{ resource.topic_label }}{% if resource.topic_changed_by_review %} <abbr title="Topic chosen by an AI review of the page; the keyword match said {{ resource.get_category_display }}">✦</abbr>{% endif %}</span><span>{{ resource.get_kind_display }}</span>{% if resource.curated %}<span class="hs-curated">Editor's pick</span>{% endif %}</div><span class="hs-score" title="Editorial ranking score, not a quality percentage">{{ resource.score|floatformat:1 }}<small> rank</small></span></div>
-      <h3><a href="{{ resource.url }}" rel="noopener noreferrer">{{ resource.title }} <span aria-hidden="true">↗</span></a></h3>
+      <h3><a href="{{ resource.url|outbound_url }}" rel="noopener" data-outbound="hackerstack">{{ resource.title }} <span aria-hidden="true">↗</span></a></h3>
       <p class="hs-url">{{ resource.url|truncatechars:90 }}</p>
       <p class="hs-description">{{ resource.description }}</p>{% if show and resource.llm_reason %}<p class="hs-filtered-note">Filtered: {{ resource.llm_reason }}</p>{% endif %}
       {% if resource.content_date or resource.discussed_at or resource.evidence_count %}<div class="hs-meta">{% if resource.content_date %}<span>{{ resource.content_date|date:'M Y' }}</span>{% elif resource.discussed_at %}<span>HN · {{ resource.discussed_at|date:'M Y' }}</span>{% endif %}{% if resource.evidence_count %}<span>{{ resource.evidence_count }} discussion{{ resource.evidence_count|pluralize }}</span>{% endif %}</div>{% endif %}
       <details class="hs-evidence"><summary>Why this ranks here</summary>
         <p>Popularity {{ resource.popularity|floatformat:2 }} · Corroboration {{ resource.corroboration|floatformat:2 }} · Freshness {{ resource.freshness|floatformat:2 }} (each 0–1). Decay half-life: {{ resource.half_life_days }} days. {% if resource.curated %}Includes an editorial selection bonus.{% endif %}</p>
         {% if resource.content_date %}<p>Date basis: {{ resource.date_basis|default:'Editor-supplied content date' }}.</p>{% else %}<p>Freshness starts at 0.5 when the content date is unknown. An older discussion may lower it further; a new submission or crawl never resets the content age.</p>{% endif %}
-        <ul>{% for evidence in resource.evidence.all|slice:':5' %}<li><a href="{{ evidence.discussion_url }}" rel="noopener noreferrer">{{ evidence.get_source_display }}: {{ evidence.title }}</a> — {% if evidence.points != None %}{{ evidence.points }} points{% else %}votes unknown{% endif %}, {{ evidence.comments }} comments. {{ evidence.get_kind_display }}{% if evidence.published_at %}, {{ evidence.published_at|date:'M j, Y' }}{% endif %}. Observed {{ evidence.observed_at|date:'M j, Y' }}.</li>{% empty %}<li>Editorial seed; no community popularity is assumed.</li>{% endfor %}</ul>
+        <ul>{% for evidence in resource.evidence.all|slice:':5' %}<li><a href="{{ evidence.discussion_url }}" rel="noopener" data-outbound="hackerstack-discussion">{{ evidence.get_source_display }}: {{ evidence.title }}</a> — {% if evidence.points != None %}{{ evidence.points }} points{% else %}votes unknown{% endif %}, {{ evidence.comments }} comments. {{ evidence.get_kind_display }}{% if evidence.published_at %}, {{ evidence.published_at|date:'M j, Y' }}{% endif %}. Observed {{ evidence.observed_at|date:'M j, Y' }}.</li>{% empty %}<li>Editorial seed; no community popularity is assumed.</li>{% endfor %}</ul>
         {% if resource.evidence_count > 5 %}<p>Showing five discussions; all indexed evidence contributes to the score.</p>{% endif %}
       </details>
     </li>

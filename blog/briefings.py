@@ -326,7 +326,7 @@ def sanitize_briefing_html(raw_html):
     # In JS-rendered card templates, avoid rendering dead href="#" links
     cleaned = cleaned.replace(
         '<a href="${it[5]}" target="_blank" rel="noopener noreferrer">Open Primary Source ↗</a>',
-        '${it[5] && it[5] !== "#" ? `<a href="${it[5]}" target="_blank" rel="noopener noreferrer">Open Primary Source ↗</a>` : `<span style="color:var(--muted)">Curated Dispatch</span>`}',
+        '${it[5] && it[5] !== "#" ? `<a href="${it[5]}" target="_blank" rel="noopener">Open Primary Source ↗</a>` : `<span style="color:var(--muted)">Curated Dispatch</span>`}',
     )
 
     # 1. Strip email addresses in title="..." attributes (e.g. .card-source-badge)

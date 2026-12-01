@@ -1,0 +1,42 @@
+{% extends "blog/base.html" %}
+
+{% block title %}Uses &amp; Stack - Rohan Singh{% endblock %}
+
+{% block content %}
+<h2>Uses &amp; Stack</h2>
+<p class="page-intro">Tools, infrastructure, and references I actually use to build and ship AI software.</p>
+
+{% if groups %}
+    {% for group in groups %}
+    <section>
+        <h3 class="section-kicker">{{ group.label }}</h3>
+        <ul class="post-list">
+            {% for link in group.links %}
+            <li class="post-item">
+                <h3 class="post-title">
+                    <a href="{% url 'blog:referral_click' link.slug %}"
+                       target="_blank"
+                       rel="noopener{% if link.is_affiliate %} sponsored{% endif %}">{{ link.name }} &nearr;</a>
+                </h3>
+                {% if link.description %}
+                <p class="post-excerpt">{{ link.description }}</p>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endfor %}
+
+    {% if has_affiliates %}
+    <p class="disclosure-note">
+        <strong>Disclosure:</strong> Some links on this page are referral or affiliate links. If you sign up through them, I may earn a small commission at no extra cost to you. I only list tools I use myself.
+    </p>
+    {% endif %}
+{% else %}
+    <div class="ui-surface">
+        <p>This stack directory is curated from tools I rely on day to day. Check back soon as I publish entries here.</p>
+    </div>
+{% endif %}
+
+<p class="back-link"><a href="{% url 'blog:about' %}">&larr; About Rohan</a></p>
+{% endblock %}

@@ -22,6 +22,9 @@
     <link rel="icon" type="image/png" sizes="16x16" href="{% static 'icons/favicon-16x16.png' %}">
     <link rel="apple-touch-icon" sizes="180x180" href="{% static 'icons/apple-touch-icon.png' %}">
     <link rel="stylesheet" href="{% static 'blog/site.css' %}">
+    {% if analytics_website_id and not debug_mode %}
+    <script defer src="/m/s.js" data-host-url="/m" data-website-id="{{ analytics_website_id }}"></script>
+    {% endif %}
     {% block extra_css %}{% endblock %}
 </head>
 <body>
@@ -108,7 +111,7 @@
                     <line x1="96" y1="11" x2="130" y2="11" stroke="var(--border)" stroke-width="0.9"/>
                 </svg>
             </div>
-            <p>&copy; {% now "Y" %} Rohan Singh &middot; <a href="{% url 'blog:about' %}#work-with-me">Work with me</a> &middot; <a href="{% url 'blog:search' %}">Search</a></p>
+            <p>&copy; {% now "Y" %} Rohan Singh &middot; <a href="{% url 'blog:about' %}#work-with-me">Work with me</a> &middot; <a href="{% url 'blog:sponsor_page' %}">Sponsor</a> &middot; <a href="{% url 'blog:uses' %}">Uses</a> &middot; <a href="{% url 'blog:search' %}">Search</a></p>
         </footer>
     </div>
     <script>
@@ -170,9 +173,74 @@
                         document.body.removeChild(ta);
                     }
                     button.textContent = 'Copied';
+                    window.__weblogTrack?.('code-copy', { page: window.location.pathname });
                     setTimeout(() => { button.textContent = 'Copy'; }, 1200);
                 });
             });
+
+            // Privacy-preserving Umami custom event hooks (no-op when analytics disabled)
+            const trackEvent = (name, data) => {
+                try {
+                    if (window.umami && typeof window.umami.track === 'function') {
+                        window.umami.track(name, data);
+                    }
+                } catch {}
+            };
+            window.__weblogTrack = trackEvent;
+
+            document.addEventListener('click', (ev) => {
+                const a = ev.target?.closest?.('a[href]');
+                if (!a) return;
+                let url;
+                try {
+                    url = new URL(a.getAttribute('href'), window.location.origin);
+                } catch {
+                    return;
+                }
+                const page = window.location.pathname;
+                if (url.origin === window.location.origin) {
+                    if (url.pathname.startsWith('/go/sponsor/')) {
+                        trackEvent('sponsor-click', { path: url.pathname, page });
+                    } else if (url.pathname.startsWith('/go/product/')) {
+                        trackEvent('product-click', { path: url.pathname, page });
+                    } else if (url.pathname.startsWith('/go/')) {
+                        trackEvent('referral-click', { path: url.pathname, page });
+                    }
+                } else if (url.protocol === 'http:' || url.protocol === 'https:') {
+                    trackEvent('outbound-click', {
+                        host: url.hostname,
+                        section: a.dataset.outbound || 'site',
+                        page,
+                    });
+                }
+            });
+
+            // Reading engagement milestones on long-form pages (50% and 90% scroll)
+            const article = document.querySelector('main article');
+            if (article) {
+                const fired = { 50: false, 90: false };
+                let ticking = false;
+                const checkDepth = () => {
+                    ticking = false;
+                    const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+                    if (docHeight < 400) return;
+                    const pct = (window.scrollY / docHeight) * 100;
+                    if (!fired[50] && pct >= 50) {
+                        fired[50] = true;
+                        trackEvent('read-50', { page: window.location.pathname });
+                    }
+                    if (!fired[90] && pct >= 90) {
+                        fired[90] = true;
+                        trackEvent('read-90', { page: window.location.pathname });
+                    }
+                };
+                window.addEventListener('scroll', () => {
+                    if (!ticking && (!fired[50] || !fired[90])) {
+                        ticking = true;
+                        window.requestAnimationFrame(checkDepth);
+                    }
+                }, { passive: true });
+            }
 
             // Load MathJax only when the page actually contains LaTeX delimiters
             const hasMath = [...document.querySelectorAll('.content')].some(

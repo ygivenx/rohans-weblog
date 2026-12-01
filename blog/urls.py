@@ -29,8 +29,13 @@ urlpatterns = [
     path("tags/<slug:slug>/", views.tag_detail, name="tag_detail"),
     path("search/", views.search, name="search"),
     path("about/", views.about, name="about"),
+    path("uses/", views.uses_page, name="uses"),
+    path("sponsor/", views.sponsor_page, name="sponsor_page"),
     path("subscribe/", views.subscribe, name="subscribe"),
+    path("inquire/", views.inquire, name="inquire"),
     path("go/sponsor/<int:pk>/", views.sponsor_click, name="sponsor_click"),
+    path("go/product/<int:pk>/", views.product_click, name="product_click"),
+    path("go/<slug:slug>/", views.referral_click, name="referral_click"),
     path("webhooks/github/", views.github_webhook, name="github_webhook"),
     path("webhooks/gumroad/", views.gumroad_webhook, name="gumroad_webhook"),
 ]

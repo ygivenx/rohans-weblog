@@ -10,6 +10,9 @@
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
     <link rel="icon" type="image/png" sizes="32x32" href="{% static 'icons/favicon-32x32.png' %}">
     <link rel="stylesheet" href="{% static 'blog/site.css' %}">
+    {% if analytics_website_id and not debug_mode %}
+    <script defer src="/m/s.js" data-host-url="/m" data-website-id="{{ analytics_website_id }}"></script>
+    {% endif %}
     <style>
         html, body {
             height: 100%;
@@ -137,7 +140,7 @@
             class="briefing-frame"
             title="{{ briefing.title }}"
             sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-            referrerpolicy="no-referrer"
+            referrerpolicy="strict-origin-when-cross-origin"
             srcdoc="{{ briefing.sanitized_html }}"
         ></iframe>
     </div>

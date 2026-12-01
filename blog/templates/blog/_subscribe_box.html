@@ -38,7 +38,11 @@
                 status.classList.toggle('is-error', !data.ok);
                 status.textContent = data.ok ? data.message : (data.error || 'Subscription failed.');
             }
-            if (data.ok) form.reset();
+            if (data.ok) {
+                const source = form.querySelector('input[name="source"]')?.value || 'site';
+                window.__weblogTrack?.('newsletter-subscribe', { source });
+                form.reset();
+            }
         } catch {
             form.submit();
         } finally {
