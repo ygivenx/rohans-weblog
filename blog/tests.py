@@ -1335,3 +1335,34 @@ class DaguDagConfigTests(TestCase):
         step_names = [s["name"] for s in hs["steps"]]
         for expected_step in STEP_NAMES:
             self.assertIn(expected_step, step_names)
+
+    def test_morning_digest_verify_step_matches_digest_model(self):
+        from datetime import date
+        import yaml
+        from django.conf import settings
+        from blog.models import Digest, Series
+
+        series, _ = Series.objects.get_or_create(
+            slug="morning-digest", defaults={"name": "Morning Digest"}
+        )
+        d = Digest.objects.create(
+            series=series,
+            external_id="2026-12-01",
+            title="Test Edition",
+            digest_date=date(2026, 12, 1),
+            body_md="body",
+            payload_json={"edition_number": 62},
+            status=Digest.STATUS_PUBLISHED,
+        )
+        md = yaml.safe_load(
+            (settings.BASE_DIR / "dags" / "morning-digest.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
+        verify_step = next(s for s in md["steps"] if s["name"] == "verify")
+        self.assertIn("digest_date", verify_step["run"])
+        self.assertIn("get_absolute_url", verify_step["run"])
+        self.assertNotIn("issue_number", verify_step["run"])
+        self.assertNotIn("is_published", verify_step["run"])
+        self.assertEqual(d.payload_json["edition_number"], 62)
+        self.assertEqual(d.status, Digest.STATUS_PUBLISHED)

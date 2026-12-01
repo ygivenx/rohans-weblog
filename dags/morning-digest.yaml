@@ -53,8 +53,9 @@ steps:
       os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'rohans_weblog.settings')
       django.setup()
       from blog.models import Digest
-      d = Digest.objects.filter(series__slug='morning-digest').order_by('-published_at', '-id').first()
+      d = Digest.objects.filter(series__slug='morning-digest').order_by('-digest_date', '-id').first()
       if not d:
           raise SystemExit('No Morning Digest found')
-      print(f'Edition #{d.issue_number}: {d.title} (published={d.is_published}, url=/digests/{d.series.slug}/{d.slug}/)')
+      ed = (d.payload_json or {}).get('edition_number', '?')
+      print(f'Edition #{ed} ({d.digest_date}): {d.title} [status={d.status}] {d.get_absolute_url()}')
       "
