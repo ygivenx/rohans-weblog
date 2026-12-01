@@ -1,5 +1,5 @@
 description: Resumable, budget-bounded daily HackerStack collection, page fetch, and LLM review pipeline.
-schedule: "CRON_TZ=UTC 5 0 * * *"
+schedule: "5 17 * * *"
 catchup_window: "2h"
 overlap_policy: skip
 tags:
