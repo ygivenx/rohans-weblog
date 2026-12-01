@@ -10,6 +10,14 @@ working_dir: /app
 shell: /bin/bash
 max_active_runs: 1
 hist_retention_days: 30
+env:
+  - PGHOST: "${PGHOST}"
+  - PGDATABASE: "${PGDATABASE}"
+  - PGUSER: "${PGUSER}"
+secrets:
+  - name: PGPASSWORD
+    provider: env
+    key: PGPASSWORD
 steps:
   - name: dump_database
     run: |

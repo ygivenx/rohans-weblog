@@ -9,6 +9,32 @@ tags:
 working_dir: /app
 max_active_runs: 1
 hist_retention_days: 60
+env:
+  - PYTHONUNBUFFERED: "1"
+  - DJANGO_DEBUG: "${DJANGO_DEBUG}"
+  - DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS}"
+  - POSTGRES_DB: "${POSTGRES_DB}"
+  - POSTGRES_USER: "${POSTGRES_USER}"
+  - POSTGRES_HOST: "${POSTGRES_HOST}"
+  - GMAIL_USER: "${GMAIL_USER}"
+  - GMAIL_NEWSLETTER_LABEL: "${GMAIL_NEWSLETTER_LABEL}"
+  - GMAIL_NEWSLETTER_ALLOWED_SENDERS: "${GMAIL_NEWSLETTER_ALLOWED_SENDERS}"
+secrets:
+  - name: DJANGO_SECRET_KEY
+    provider: env
+    key: DJANGO_SECRET_KEY
+  - name: POSTGRES_PASSWORD
+    provider: env
+    key: POSTGRES_PASSWORD
+  - name: GMAIL_APP_PASSWORD
+    provider: env
+    key: GMAIL_APP_PASSWORD
+  - name: JEV_API_KEY
+    provider: env
+    key: JEV_API_KEY
+  - name: OPENAI_API_KEY
+    provider: env
+    key: OPENAI_API_KEY
 params:
   - DAYS: "1"
   - EXTRA_ARGS: ""

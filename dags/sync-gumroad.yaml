@@ -8,6 +8,24 @@ tags:
 working_dir: /app
 max_active_runs: 1
 hist_retention_days: 7
+env:
+  - PYTHONUNBUFFERED: "1"
+  - DJANGO_DEBUG: "${DJANGO_DEBUG}"
+  - DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS}"
+  - POSTGRES_DB: "${POSTGRES_DB}"
+  - POSTGRES_USER: "${POSTGRES_USER}"
+  - POSTGRES_HOST: "${POSTGRES_HOST}"
+  - PRODUCTS_FEED_MIRROR: "${PRODUCTS_FEED_MIRROR}"
+secrets:
+  - name: DJANGO_SECRET_KEY
+    provider: env
+    key: DJANGO_SECRET_KEY
+  - name: POSTGRES_PASSWORD
+    provider: env
+    key: POSTGRES_PASSWORD
+  - name: GUMROAD_ACCESS_TOKEN
+    provider: env
+    key: GUMROAD_ACCESS_TOKEN
 steps:
   - name: sync_gumroad
     run: python manage.py sync_gumroad_products

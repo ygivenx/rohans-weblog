@@ -8,6 +8,25 @@ tags:
 working_dir: /app
 max_active_runs: 1
 hist_retention_days: 7
+env:
+  - PYTHONUNBUFFERED: "1"
+  - DJANGO_DEBUG: "${DJANGO_DEBUG}"
+  - DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS}"
+  - POSTGRES_DB: "${POSTGRES_DB}"
+  - POSTGRES_USER: "${POSTGRES_USER}"
+  - POSTGRES_HOST: "${POSTGRES_HOST}"
+  - GMAIL_USER: "${GMAIL_USER}"
+  - BRIEFINGS_FEED_MIRROR: "${BRIEFINGS_FEED_MIRROR}"
+secrets:
+  - name: DJANGO_SECRET_KEY
+    provider: env
+    key: DJANGO_SECRET_KEY
+  - name: POSTGRES_PASSWORD
+    provider: env
+    key: POSTGRES_PASSWORD
+  - name: GMAIL_APP_PASSWORD
+    provider: env
+    key: GMAIL_APP_PASSWORD
 steps:
   - name: sync_briefing
     run: python manage.py sync_briefing_email

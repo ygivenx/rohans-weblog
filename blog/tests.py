@@ -1313,6 +1313,12 @@ class DaguDagConfigTests(TestCase):
             self.assertEqual(data.get("working_dir"), "/app")
             self.assertEqual(data.get("max_active_runs"), 1)
             self.assertTrue(data.get("catchup_window"))
+            self.assertTrue(data.get("env"), f"Missing explicit env in {filename}")
+            secrets = data.get("secrets") or []
+            self.assertTrue(secrets, f"Missing explicit secrets in {filename}")
+            for secret in secrets:
+                self.assertEqual(secret.get("provider"), "env")
+                self.assertTrue(secret.get("name") and secret.get("key"))
             steps = data.get("steps") or []
             self.assertTrue(steps, f"No steps defined in {filename}")
             for step in steps:
