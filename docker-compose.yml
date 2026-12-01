@@ -138,8 +138,15 @@ services:
     image: ghcr.io/umami-software/umami:postgresql-latest
     mem_limit: 384m
     cpus: 0.5
+    command:
+      - sh
+      - -ec
+      - |
+        export DATABASE_URL="postgresql://$$(node -p 'encodeURIComponent(process.env.PGUSER)'):$$(node -p 'encodeURIComponent(process.env.PGPASSWORD)')@db:5432/umami"
+        exec sh scripts/start-docker.sh
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-weblog}:${POSTGRES_PASSWORD}@db:5432/umami
+      PGUSER: ${POSTGRES_USER:-weblog}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
       DATABASE_TYPE: postgresql
       APP_SECRET: ${UMAMI_APP_SECRET:-${DJANGO_SECRET_KEY}}
       DISABLE_TELEMETRY: "1"

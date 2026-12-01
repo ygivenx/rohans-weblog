@@ -1582,12 +1582,15 @@ class AnalyticsAndReferralTests(TestCase):
         self.assertIn("umami-db-init", compose["services"])
         self.assertIn("umami", compose["services"])
         self.assertNotIn("umami_db", compose["services"])
-        umami_env = compose["services"]["umami"]["environment"]
+        umami_svc = compose["services"]["umami"]
+        umami_env = umami_svc["environment"]
         self.assertNotIn("BASE_PATH", umami_env)
-        self.assertIn("/umami", umami_env["DATABASE_URL"])
+        self.assertIn("PGPASSWORD", umami_env)
+        self.assertIn("encodeURIComponent", " ".join(umami_svc["command"]))
 
         nginx_conf = (settings.BASE_DIR / "nginx.conf").read_text(encoding="utf-8")
-        self.assertIn("upstream umami", nginx_conf)
+        self.assertIn("resolver 127.0.0.11", nginx_conf)
+        self.assertNotIn("upstream umami", nginx_conf)
         self.assertIn("location = /m/s.js", nginx_conf)
         self.assertIn("location = /m/api/send", nginx_conf)
         self.assertIn("server_name stats.rohansweblog.com;", nginx_conf)
