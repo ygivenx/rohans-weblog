@@ -448,7 +448,7 @@ class MonetizationTests(TestCase):
 
         click = self.client.get(reverse("blog:sponsor_click", args=[sponsor.pk]))
         self.assertEqual(click.status_code, 302)
-        self.assertEqual(click["Location"], "https://acme.example")
+        self.assertEqual(click["Location"], "https://acme.example?ref=rohansweblog.com")
         sponsor.refresh_from_db()
         self.assertEqual(sponsor.click_count, 1)
 
@@ -1366,3 +1366,228 @@ class DaguDagConfigTests(TestCase):
         self.assertNotIn("is_published", verify_step["run"])
         self.assertEqual(d.payload_json["edition_number"], 62)
         self.assertEqual(d.status, Digest.STATUS_PUBLISHED)
+
+
+@override_settings(STORAGES=TEST_STORAGES)
+class AnalyticsAndReferralTests(TestCase):
+    def test_referrer_policy_header_and_add_ref_param(self):
+        from blog.utils import add_ref_param
+
+        resp = self.client.get(reverse("blog:about"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp["Referrer-Policy"], "strict-origin-when-cross-origin")
+
+        self.assertEqual(
+            add_ref_param("https://example.com/tools?a=1#top"),
+            "https://example.com/tools?a=1&ref=rohansweblog.com#top",
+        )
+        # Preserve existing attribution parameters
+        self.assertEqual(
+            add_ref_param("https://example.com/?ref=custom"),
+            "https://example.com/?ref=custom",
+        )
+        self.assertEqual(
+            add_ref_param("https://example.com/?utm_source=partner"),
+            "https://example.com/?utm_source=partner",
+        )
+        # Skip internal and non-HTTP URLs
+        self.assertEqual(
+            add_ref_param("https://rohansweblog.com/posts/"),
+            "https://rohansweblog.com/posts/",
+        )
+        self.assertEqual(add_ref_param("/about/"), "/about/")
+        self.assertEqual(
+            add_ref_param("mailto:hi@example.com"), "mailto:hi@example.com"
+        )
+
+    @override_settings(DEBUG=False, ANALYTICS_WEBSITE_ID="site-uuid-123")
+    def test_umami_script_rendered_in_prod_when_configured(self):
+        resp = self.client.get(reverse("blog:about"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(
+            resp,
+            'src="/m/s.js" data-host-url="/m" data-website-id="site-uuid-123"',
+        )
+
+    @override_settings(DEBUG=True, ANALYTICS_WEBSITE_ID="site-uuid-123")
+    def test_umami_script_omitted_in_debug_mode(self):
+        resp = self.client.get(reverse("blog:about"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotContains(resp, "/m/s.js")
+
+    def test_referral_link_redirect_ledger_and_bot_filtering(self):
+        from blog.models import OutboundClick, ReferralLink
+
+        link = ReferralLink.objects.create(
+            slug="hostinger",
+            name="Hostinger",
+            destination_url="https://hostinger.example/promo?ref=rohan9",
+            category=ReferralLink.CATEGORY_INFRA,
+            description="KVM 2 VPS running this blog.",
+            show_on_uses=True,
+            is_affiliate=True,
+            is_active=True,
+        )
+
+        # Human click increments counter and writes click ledger without clobbering ?ref=
+        resp = self.client.get(
+            reverse("blog:referral_click", args=[link.slug]),
+            HTTP_USER_AGENT="Mozilla/5.0",
+            HTTP_REFERER="https://rohansweblog.com/uses/",
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp["Location"], "https://hostinger.example/promo?ref=rohan9")
+        self.assertEqual(resp["Cache-Control"], "no-store")
+        link.refresh_from_db()
+        self.assertEqual(link.click_count, 1)
+        click = OutboundClick.objects.get(target_type=OutboundClick.TARGET_REFERRAL)
+        self.assertEqual(click.target_key, "hostinger")
+        self.assertEqual(click.source_path, "/uses/")
+
+        # Bot request still redirects but does not inflate counts
+        bot_resp = self.client.get(
+            reverse("blog:referral_click", args=[link.slug]),
+            HTTP_USER_AGENT="Mozilla/5.0 (compatible; Googlebot/2.1)",
+        )
+        self.assertEqual(bot_resp.status_code, 302)
+        link.refresh_from_db()
+        self.assertEqual(link.click_count, 1)
+        self.assertEqual(OutboundClick.objects.count(), 1)
+
+        # Inactive link returns 404
+        link.is_active = False
+        link.save()
+        self.assertEqual(
+            self.client.get(
+                reverse("blog:referral_click", args=[link.slug])
+            ).status_code,
+            404,
+        )
+
+    def test_product_click_tracking(self):
+        from blog.models import OutboundClick
+
+        product = ProductUpdate.objects.create(
+            source="gumroad",
+            kind="product",
+            external_id="gum-track-1",
+            title="Eval Kit",
+            url="https://gumroad.example/eval-kit",
+            price="$19",
+            is_visible=True,
+        )
+        resp = self.client.get(
+            reverse("blog:product_click", args=[product.pk]),
+            HTTP_USER_AGENT="Mozilla/5.0",
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(
+            resp["Location"], "https://gumroad.example/eval-kit?ref=rohansweblog.com"
+        )
+        product.refresh_from_db()
+        self.assertEqual(product.click_count, 1)
+        self.assertEqual(
+            OutboundClick.objects.filter(
+                target_type=OutboundClick.TARGET_PRODUCT
+            ).count(),
+            1,
+        )
+
+    def test_uses_and_sponsor_pages(self):
+        from blog.models import ReferralLink
+
+        ReferralLink.objects.create(
+            slug="cursor",
+            name="Cursor",
+            destination_url="https://cursor.example",
+            category=ReferralLink.CATEGORY_TOOL,
+            description="AI code editor.",
+            show_on_uses=True,
+            is_affiliate=True,
+            is_active=True,
+        )
+        uses_resp = self.client.get(reverse("blog:uses"))
+        self.assertEqual(uses_resp.status_code, 200)
+        self.assertContains(uses_resp, "Cursor")
+        self.assertContains(uses_resp, "/go/cursor/")
+        self.assertContains(uses_resp, "Disclosure:")
+        self.assertNotContains(uses_resp, "noreferrer")
+
+        sponsor_resp = self.client.get(reverse("blog:sponsor_page"))
+        self.assertEqual(sponsor_resp.status_code, 200)
+        self.assertContains(sponsor_resp, "HackerStack Weekly")
+        self.assertContains(sponsor_resp, "?topic=sponsorship#work-with-me")
+
+    @override_settings(CAL_BOOKING_URL="https://cal.com/rohan/intro")
+    def test_work_with_me_inquiry_and_booking_link(self):
+        from blog.models import Inquiry
+
+        about_resp = self.client.get(f"{reverse('blog:about')}?topic=sponsorship")
+        self.assertEqual(about_resp.status_code, 200)
+        self.assertContains(about_resp, "https://cal.com/rohan/intro")
+        self.assertContains(about_resp, 'value="sponsorship" selected')
+        self.assertNotContains(about_resp, "noreferrer")
+
+        # Honeypot silently succeeds without writing to DB
+        hp = self.client.post(
+            reverse("blog:inquire"),
+            {
+                "name": "Spam Bot",
+                "email": "bot@spam.example",
+                "message": "Buy cheap links right now!",
+                "website": "http://spam.example",
+            },
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(hp.status_code, 200)
+        self.assertTrue(hp.json()["ok"])
+        self.assertEqual(Inquiry.objects.count(), 0)
+
+        # Validation error on short message
+        bad = self.client.post(
+            reverse("blog:inquire"),
+            {"name": "Alex", "email": "alex@acme.example", "message": "hi"},
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(bad.status_code, 400)
+        self.assertFalse(bad.json()["ok"])
+
+        # Valid inquiry persists
+        ok = self.client.post(
+            reverse("blog:inquire"),
+            {
+                "name": "Alex",
+                "email": "alex@acme.example",
+                "company": "Acme Health",
+                "topic": Inquiry.TOPIC_EVAL_AUDIT,
+                "message": "We want an audit of our clinical RAG eval harness.",
+                "source_page": "/about/",
+            },
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.assertTrue(ok.json()["ok"])
+        inq = Inquiry.objects.get()
+        self.assertEqual(inq.email, "alex@acme.example")
+        self.assertEqual(inq.company, "Acme Health")
+        self.assertEqual(inq.topic, Inquiry.TOPIC_EVAL_AUDIT)
+
+    def test_docker_compose_and_nginx_umami_wiring(self):
+        import yaml
+        from django.conf import settings
+
+        compose = yaml.safe_load(
+            (settings.BASE_DIR / "docker-compose.yml").read_text(encoding="utf-8")
+        )
+        self.assertIn("umami-db-init", compose["services"])
+        self.assertIn("umami", compose["services"])
+        self.assertNotIn("umami_db", compose["services"])
+        umami_env = compose["services"]["umami"]["environment"]
+        self.assertNotIn("BASE_PATH", umami_env)
+        self.assertIn("/umami", umami_env["DATABASE_URL"])
+
+        nginx_conf = (settings.BASE_DIR / "nginx.conf").read_text(encoding="utf-8")
+        self.assertIn("upstream umami", nginx_conf)
+        self.assertIn("location = /m/s.js", nginx_conf)
+        self.assertIn("location = /m/api/send", nginx_conf)
+        self.assertIn("server_name stats.rohansweblog.com;", nginx_conf)

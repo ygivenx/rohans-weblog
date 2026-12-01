@@ -1,4 +1,5 @@
 {% extends 'blog/base.html' %}
+{% load outbound_links %}
 
 {% block title %}Feed{% endblock %}
 
@@ -119,7 +120,7 @@
                     {% if item.title %}
                     <h3 class="post-title">
                         {% if item.content_type == "link" and item.url %}
-                            <a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+                            <a href="{{ item.url|outbound_url }}" target="_blank" rel="noopener" data-outbound="feed">{{ item.title }}</a>
                         {% else %}
                             <a href="{% url 'blog:feed_detail' item.slug %}">{{ item.title }}</a>
                         {% endif %}
@@ -132,7 +133,7 @@
                     </div>
                     <button type="button" class="feed-expand-toggle js-feed-expand-toggle" hidden>&hellip; more</button>
                     {% if item.content_type == "link" and item.url and not item.title %}
-                    <p><a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.url }}</a></p>
+                    <p><a href="{{ item.url|outbound_url }}" target="_blank" rel="noopener" data-outbound="feed">{{ item.url }}</a></p>
                     {% endif %}
                     {% if item.tags.all %}
                     <div class="tags">

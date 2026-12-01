@@ -1363,6 +1363,96 @@
         line-height: 1.55;
         margin-bottom: 0 !important;
     }
+
+    .work-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 22px;
+    }
+
+    .inquiry-form {
+        margin-top: 18px;
+        padding: 20px 0 6px;
+        border-top: 1px solid var(--border-soft);
+        font-family: var(--font-sans);
+    }
+
+    .inquiry-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+        gap: 12px 14px;
+        margin-bottom: 12px;
+    }
+
+    .inquiry-field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        font-size: 0.78rem;
+        color: var(--muted-foreground);
+    }
+
+    .inquiry-field small {
+        color: var(--subtle-foreground);
+        font-weight: 400;
+    }
+
+    .inquiry-field-full {
+        margin-bottom: 14px;
+    }
+
+    .ui-textarea {
+        resize: vertical;
+        min-height: 82px;
+        line-height: 1.5;
+    }
+
+    .inquiry-footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 14px;
+    }
+
+    .inquiry-hint {
+        font-size: 0.78rem;
+        color: var(--subtle-foreground);
+    }
+
+    .sponsor-metrics {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+        margin: 22px 0 10px;
+    }
+
+    .sponsor-metric-num {
+        font-family: var(--font-serif);
+        font-size: 1.6rem;
+        font-weight: 500;
+        color: var(--primary);
+        line-height: 1.15;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .sponsor-metric-label {
+        font-family: var(--font-sans);
+        font-size: 0.78rem;
+        color: var(--muted-foreground);
+        margin-top: 4px;
+        line-height: 1.4;
+    }
+
+    .disclosure-note {
+        margin-top: 28px;
+        padding-top: 14px;
+        border-top: 1px solid var(--border-soft);
+        font-family: var(--font-sans);
+        font-size: 0.8rem;
+        color: var(--subtle-foreground);
+        line-height: 1.55;
+    }
 }
 
 /* ==========================================================================

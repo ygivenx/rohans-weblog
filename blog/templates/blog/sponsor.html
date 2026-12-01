@@ -1,0 +1,67 @@
+{% extends "blog/base.html" %}
+
+{% block title %}Sponsor - Rohan Singh's Weblog{% endblock %}
+
+{% block content %}
+<h2>Sponsor Rohan&rsquo;s Weblog</h2>
+<p class="page-intro">Quiet, text-only placements reaching AI engineers, builders, and technical leaders.</p>
+
+<div class="content">
+    <p>
+        Rohan&rsquo;s Weblog publishes production AI engineering writing, curated daily intelligence digests,
+        and <strong>HackerStack</strong> &mdash; a ranked directory and weekly Hacker News roundup for AI systems,
+        agents, evals, and developer infrastructure.
+    </p>
+
+    <div class="sponsor-metrics">
+        <div class="ui-card">
+            <div class="sponsor-metric-num">{{ stats.hackerstack_count }}</div>
+            <div class="sponsor-metric-label">Indexed AI resources on HackerStack</div>
+        </div>
+        <div class="ui-card">
+            <div class="sponsor-metric-num">{{ stats.digest_count }}</div>
+            <div class="sponsor-metric-label">Published intelligence digests</div>
+        </div>
+        <div class="ui-card">
+            <div class="sponsor-metric-num">{{ stats.post_count }}</div>
+            <div class="sponsor-metric-label">Long-form essays &amp; technical notes</div>
+        </div>
+        {% if stats.subscriber_count %}
+        <div class="ui-card">
+            <div class="sponsor-metric-num">{{ stats.subscriber_count }}</div>
+            <div class="sponsor-metric-label">Email digest subscribers</div>
+        </div>
+        {% endif %}
+    </div>
+
+    <h3 class="section-kicker">Available Placements</h3>
+    <div class="work-grid">
+        <div class="ui-card">
+            <div class="work-card-title">HackerStack Weekly</div>
+            <p class="work-card-desc">
+                One exclusive text-only sponsor slot at the top of Top HN This Week &mdash; ideal for developer tools,
+                LLM APIs, eval platforms, and cloud infrastructure.
+            </p>
+        </div>
+        <div class="ui-card">
+            <div class="work-card-title">Digests &amp; Briefings</div>
+            <p class="work-card-desc">
+                Native editorial sponsor slot featured across the Digests index and individual edition pages,
+                with verified first-party click reporting and clean referral attribution.
+            </p>
+        </div>
+    </div>
+
+    <h3 class="section-kicker">How It Works</h3>
+    <ul>
+        <li><strong>Single sponsor per placement:</strong> No banner clutter, no third-party ad trackers, no pop-ups.</li>
+        <li><strong>Clean attribution:</strong> Outbound links preserve referrer headers and include <code>?ref=rohansweblog.com</code> plus server-side click counts.</li>
+        <li><strong>Relevant products only:</strong> I only feature tools and services I&rsquo;d feel comfortable recommending to fellow engineers.</li>
+    </ul>
+
+    <p class="mt-24">
+        <a href="{% url 'blog:about' %}?topic=sponsorship#work-with-me" class="ui-btn ui-btn-primary ui-btn-sm">Inquire about sponsoring &rarr;</a>
+        <a href="{% url 'hackerstack:weekly' %}" class="ui-btn ui-btn-sm" style="margin-left: 6px;">See HackerStack Weekly</a>
+    </p>
+</div>
+{% endblock %}

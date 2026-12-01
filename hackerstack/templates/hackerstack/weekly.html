@@ -1,5 +1,5 @@
 {% extends 'blog/base.html' %}
-{% load static %}
+{% load static outbound_links %}
 {% block title %}Weekly HN ({{ week_code }}) — HackerStack — Rohan's Weblog{% endblock %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'hackerstack/catalog.css' %}">{% endblock %}
 {% block content %}
@@ -55,13 +55,13 @@
         </div>
         <span class="hs-score" title="Hacker News points">{% if ev.points != None %}{{ ev.points }}<small> pts</small>{% else %}HN{% endif %}</span>
       </div>
-      <h3><a href="{{ resource.url }}" rel="noopener noreferrer">{{ resource.title }} <span aria-hidden="true">↗</span></a></h3>
+      <h3><a href="{{ resource.url|outbound_url }}" rel="noopener" data-outbound="hackerstack-weekly">{{ resource.title }} <span aria-hidden="true">↗</span></a></h3>
       <p class="hs-url">{{ resource.url|truncatechars:90 }}</p>
       <p class="hs-description">{{ resource.description }}</p>
       <div class="hs-meta">
         <span>{{ ev.published_at|date:"M j, Y" }}</span>
         <span>{{ ev.comments }} comment{{ ev.comments|pluralize }}</span>
-        <a href="{{ ev.discussion_url }}" rel="noopener noreferrer">HN discussion ↗</a>
+        <a href="{{ ev.discussion_url }}" rel="noopener" data-outbound="hackerstack-discussion">HN discussion ↗</a>
       </div>
     </li>
     {% endwith %}

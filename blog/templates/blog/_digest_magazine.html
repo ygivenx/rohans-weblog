@@ -1,4 +1,4 @@
-<article class="dg-magazine">
+{% load outbound_links %}<article class="dg-magazine">
     <!-- ================= Masthead ================= -->
     <div class="dg-masthead">
         <div class="dg-dateline">
@@ -97,7 +97,7 @@
 
                 <h3 class="dg-story-title">
                     {% if item.url %}
-                        <a href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+                        <a href="{{ item.url|outbound_url }}" target="_blank" rel="noopener" data-outbound="digest">{{ item.title }}</a>
                     {% else %}
                         {{ item.title }}
                     {% endif %}
@@ -160,7 +160,7 @@
                     {% for src in item.sources %}
                         {% if not forloop.first %}<span class="dg-dot" aria-hidden="true">&middot;</span>{% endif %}
                         {% if src.url %}
-                            <a href="{{ src.url }}" target="_blank" rel="noopener noreferrer">{{ src.name }}</a>
+                            <a href="{{ src.url|outbound_url }}" target="_blank" rel="noopener" data-outbound="digest">{{ src.name }}</a>
                         {% else %}
                             <span>{{ src.name }}</span>
                         {% endif %}
@@ -196,7 +196,7 @@
             {% for row in payload.also_in_inbox %}
             <li class="dg-inbox-item">
                 {% if row.url %}
-                <a href="{{ row.url }}" target="_blank" rel="noopener noreferrer">
+                <a href="{{ row.url|outbound_url }}" target="_blank" rel="noopener" data-outbound="digest-inbox">
                     {% if row.sender %}<span class="dg-inbox-sender">{{ row.sender }}</span>{% endif %}
                     <span class="dg-inbox-subj">{{ row.title }}</span>
                     <span class="dg-inbox-open">Read &nearr;</span>

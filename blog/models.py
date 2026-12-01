@@ -183,6 +183,7 @@ class ProductUpdate(models.Model):
     raw_payload = models.JSONField(default=dict, blank=True)
     published_at = models.DateTimeField(default=timezone.now)
     is_visible = models.BooleanField(default=True, db_index=True)
+    click_count = models.PositiveIntegerField(default=0, editable=False)
     created_date = models.DateTimeField(auto_now_add=True)
     updated_date = models.DateTimeField(auto_now=True)
     mirrored_feed_item = models.OneToOneField(
@@ -532,3 +533,138 @@ class NewsletterEmail(models.Model):
 
     def __str__(self):
         return f"{self.received_date} | {self.sender}: {self.subject[:60]}"
+
+
+class ReferralLink(models.Model):
+    """First-party /go/<slug>/ referral & affiliate redirect managed in Django Admin."""
+
+    CATEGORY_TOOL = "tool"
+    CATEGORY_INFRA = "infra"
+    CATEGORY_BOOK = "book"
+    CATEGORY_OTHER = "other"
+    CATEGORY_CHOICES = [
+        (CATEGORY_TOOL, "AI & Dev Tools"),
+        (CATEGORY_INFRA, "Hosting & Infra"),
+        (CATEGORY_BOOK, "Books & Courses"),
+        (CATEGORY_OTHER, "Other"),
+    ]
+
+    slug = models.SlugField(
+        max_length=80,
+        unique=True,
+        help_text="Short path at /go/<slug>/ (e.g. hostinger, cursor)",
+    )
+    name = models.CharField(max_length=120)
+    destination_url = models.URLField(max_length=2000)
+    category = models.CharField(
+        max_length=20,
+        choices=CATEGORY_CHOICES,
+        default=CATEGORY_TOOL,
+        db_index=True,
+    )
+    description = models.CharField(
+        max_length=280,
+        blank=True,
+        help_text="Short note shown on /uses/ when featured.",
+    )
+    show_on_uses = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Display this link on the public /uses/ stack page.",
+    )
+    is_affiliate = models.BooleanField(
+        default=True,
+        help_text="Marks the link as sponsored/affiliate with disclosure.",
+    )
+    is_active = models.BooleanField(default=True, db_index=True)
+    click_count = models.PositiveIntegerField(default=0, editable=False)
+    created_date = models.DateTimeField(auto_now_add=True)
+    updated_date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["category", "name"]
+        verbose_name = "Referral Link"
+        verbose_name_plural = "Referral Links"
+
+    def __str__(self):
+        return f"/go/{self.slug}/ -> {self.name}"
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = slugify(self.name)[:80]
+        super().save(*args, **kwargs)
+
+    def get_absolute_url(self):
+        return reverse("blog:referral_click", kwargs={"slug": self.slug})
+
+
+class OutboundClick(models.Model):
+    """Privacy-preserving (no IP/cookie/PII) server-side outbound click ledger."""
+
+    TARGET_REFERRAL = "referral"
+    TARGET_SPONSOR = "sponsor"
+    TARGET_PRODUCT = "product"
+    TARGET_CHOICES = [
+        (TARGET_REFERRAL, "Referral"),
+        (TARGET_SPONSOR, "Sponsor"),
+        (TARGET_PRODUCT, "Product"),
+    ]
+
+    target_type = models.CharField(max_length=20, choices=TARGET_CHOICES, db_index=True)
+    target_key = models.CharField(max_length=200, db_index=True)
+    destination_url = models.URLField(max_length=2000)
+    source_path = models.CharField(max_length=300, blank=True)
+    clicked_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-clicked_at"]
+        indexes = [
+            models.Index(
+                fields=["target_type", "-clicked_at"],
+                name="blog_click_type_ts_idx",
+            )
+        ]
+        verbose_name = "Outbound Click"
+        verbose_name_plural = "Outbound Clicks"
+
+    def __str__(self):
+        return (
+            f"[{self.target_type}] {self.target_key} @ {self.clicked_at:%Y-%m-%d %H:%M}"
+        )
+
+
+class Inquiry(models.Model):
+    """Advisory, architecture review, or sponsorship inquiry from /about/#work-with-me."""
+
+    TOPIC_EVAL_AUDIT = "eval_audit"
+    TOPIC_ADVISORY = "advisory"
+    TOPIC_SPONSORSHIP = "sponsorship"
+    TOPIC_OTHER = "other"
+    TOPIC_CHOICES = [
+        (TOPIC_EVAL_AUDIT, "Agentic & Eval Architecture Review"),
+        (TOPIC_ADVISORY, "Production AI & Healthcare Advisory"),
+        (TOPIC_SPONSORSHIP, "Site / Digest Sponsorship"),
+        (TOPIC_OTHER, "Other"),
+    ]
+
+    name = models.CharField(max_length=120)
+    email = models.EmailField()
+    company = models.CharField(max_length=120, blank=True)
+    topic = models.CharField(
+        max_length=30,
+        choices=TOPIC_CHOICES,
+        default=TOPIC_EVAL_AUDIT,
+        db_index=True,
+    )
+    message = models.TextField(max_length=4000)
+    source_page = models.CharField(max_length=200, blank=True)
+    is_reviewed = models.BooleanField(default=False, db_index=True)
+    created_date = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_date"]
+        verbose_name = "Inquiry"
+        verbose_name_plural = "Inquiries"
+
+    def __str__(self):
+        return f"{self.name} <{self.email}> ({self.get_topic_display()})"

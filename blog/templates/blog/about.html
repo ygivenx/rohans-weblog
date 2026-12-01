@@ -137,10 +137,88 @@
                 </p>
             </div>
         </div>
-        <p>
-            <a href="https://twitter.com/ygivenx" class="ui-btn ui-btn-primary ui-btn-sm" target="_blank" rel="noopener noreferrer">Reach out on X &rarr;</a>
-            <a href="{% url 'blog:products_list' %}" class="ui-btn ui-btn-sm" style="margin-left: 6px;">Browse Products</a>
+        <p class="work-actions">
+            {% if cal_booking_url %}
+            <a href="{{ cal_booking_url }}" class="ui-btn ui-btn-primary ui-btn-sm" target="_blank" rel="noopener" data-outbound="cal-booking">Book an intro call &rarr;</a>
+            {% endif %}
+            <a href="https://twitter.com/ygivenx" class="ui-btn{% if not cal_booking_url %} ui-btn-primary{% endif %} ui-btn-sm" target="_blank" rel="noopener" data-outbound="about-x">Reach out on X &rarr;</a>
+            <a href="{% url 'blog:products_list' %}" class="ui-btn ui-btn-sm">Browse Products</a>
+            <a href="{% url 'blog:sponsor_page' %}" class="ui-btn ui-btn-sm">Sponsor the site</a>
         </p>
+
+        <form method="post" action="{% url 'blog:inquire' %}" class="inquiry-form js-inquiry-form" aria-label="Send an inquiry">
+            {% csrf_token %}
+            <input type="hidden" name="source_page" value="{{ request.path }}">
+            <input type="text" name="website" tabindex="-1" autocomplete="off" class="hp-field" aria-hidden="true">
+            <div class="inquiry-grid">
+                <label class="inquiry-field">
+                    <span>Name</span>
+                    <input type="text" name="name" required maxlength="120" placeholder="Your name" class="ui-input">
+                </label>
+                <label class="inquiry-field">
+                    <span>Work email</span>
+                    <input type="email" name="email" required placeholder="you@company.com" class="ui-input">
+                </label>
+                <label class="inquiry-field">
+                    <span>Company <small>(optional)</small></span>
+                    <input type="text" name="company" maxlength="120" placeholder="Team or company" class="ui-input">
+                </label>
+                <label class="inquiry-field">
+                    <span>Topic</span>
+                    <select name="topic" class="ui-select">
+                        {% for key, label in inquiry_topics %}
+                        <option value="{{ key }}"{% if selected_topic == key %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+            </div>
+            <label class="inquiry-field inquiry-field-full">
+                <span>What are you working on?</span>
+                <textarea name="message" required rows="3" maxlength="4000" placeholder="A few lines on your stack, timeline, or goals." class="ui-input ui-textarea"></textarea>
+            </label>
+            <div class="inquiry-footer">
+                <button type="submit" class="ui-btn ui-btn-primary ui-btn-sm">Send note &rarr;</button>
+                <span class="inquiry-hint">No account needed &mdash; replies go straight to your email.</span>
+            </div>
+            <p class="subscribe-status js-inquiry-status" role="status" aria-live="polite"
+               {% if not request.GET.inquired and not request.GET.inquiry_error %}hidden{% endif %}>
+                {% if request.GET.inquired %}Got it &mdash; thanks for reaching out. I'll reply by email.{% elif request.GET.inquiry_error %}Please check your name, email, and message and try again.{% endif %}
+            </p>
+        </form>
+        <script>
+        (() => {
+            const form = document.querySelector('.js-inquiry-form');
+            if (!form) return;
+            const status = form.querySelector('.js-inquiry-status');
+            const btn = form.querySelector('button[type="submit"]');
+            form.addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                if (btn) btn.disabled = true;
+                try {
+                    const resp = await fetch(form.action, {
+                        method: 'POST',
+                        headers: { Accept: 'application/json' },
+                        body: new FormData(form),
+                    });
+                    const data = await resp.json();
+                    if (status) {
+                        status.hidden = false;
+                        status.classList.toggle('is-error', !data.ok);
+                        status.textContent = data.ok ? data.message : (data.error || 'Could not send note.');
+                    }
+                    if (data.ok) {
+                        const topic = form.querySelector('select[name="topic"]')?.value || 'other';
+                        window.__weblogTrack?.('work-inquiry', { topic });
+                        form.reset();
+                    }
+                } catch {
+                    form.submit();
+                } finally {
+                    if (btn) btn.disabled = false;
+                }
+            });
+        })();
+        </script>
     </section>
 
     <section class="about-section">

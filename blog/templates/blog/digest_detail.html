@@ -1,5 +1,5 @@
 {% extends 'blog/base.html' %}
-{% load static %}
+{% load static outbound_links %}
 
 {% block title %}{% if payload and payload.edition_headline %}{{ payload.edition_headline }} — {{ digest.series.name }}{% else %}{{ digest.title }}{% endif %}{% endblock %}
 
@@ -34,7 +34,7 @@
     </div>
 
     {% if digest.source_url %}
-    <p><a href="{{ digest.source_url }}" rel="noopener noreferrer">Original source &nearr;</a></p>
+    <p><a href="{{ digest.source_url|outbound_url }}" rel="noopener" data-outbound="digest">Original source &nearr;</a></p>
     {% endif %}
 </article>
 {% endif %}

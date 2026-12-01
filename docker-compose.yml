@@ -43,6 +43,9 @@ services:
       GMAIL_NEWSLETTER_LABEL: ${GMAIL_NEWSLETTER_LABEL:-Newsletters}
       GMAIL_NEWSLETTER_ALLOWED_SENDERS: ${GMAIL_NEWSLETTER_ALLOWED_SENDERS:-}
       BRIEFINGS_FEED_MIRROR: ${BRIEFINGS_FEED_MIRROR:-false}
+      ANALYTICS_WEBSITE_ID: ${ANALYTICS_WEBSITE_ID:-}
+      CAL_BOOKING_URL: ${CAL_BOOKING_URL:-}
+      SITE_REF_NAME: ${SITE_REF_NAME:-rohansweblog.com}
     healthcheck:
       test: ["CMD", "python", "-c", "import os, urllib.request; h = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost').split(',')[0].strip(); urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/about/', headers={'Host': h, 'X-Forwarded-Proto': 'https'}), timeout=5)"]
       interval: 15s
@@ -114,6 +117,49 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  umami-db-init:
+    image: postgres:16-alpine
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-weblog}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: postgres
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        psql -tc "SELECT 1 FROM pg_database WHERE datname = 'umami'" | grep -q 1 || psql -c "CREATE DATABASE umami"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  umami:
+    image: ghcr.io/umami-software/umami:postgresql-latest
+    mem_limit: 384m
+    cpus: 0.5
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-weblog}:${POSTGRES_PASSWORD}@db:5432/umami
+      DATABASE_TYPE: postgresql
+      APP_SECRET: ${UMAMI_APP_SECRET:-${DJANGO_SECRET_KEY}}
+      DISABLE_TELEMETRY: "1"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/heartbeat').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      umami-db-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   nginx:
     image: nginx:alpine
     # Reload every 6h so renewed certs are picked up
@@ -132,6 +178,8 @@ services:
         condition: service_healthy
       dagu:
         condition: service_healthy
+      umami:
+        condition: service_started
     restart: unless-stopped
 
   certbot:

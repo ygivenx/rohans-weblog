@@ -7,7 +7,7 @@
         <div class="product-callout-desc">{{ featured_product.summary|striptags|truncatewords:26 }}</div>
         {% endif %}
     </div>
-    <a href="{{ featured_product.url }}" class="ui-btn ui-btn-primary ui-btn-sm" target="_blank" rel="noopener noreferrer">
+    <a href="{% url 'blog:product_click' featured_product.pk %}" class="ui-btn ui-btn-primary ui-btn-sm" target="_blank" rel="noopener">
         Get it on Gumroad &rarr;
     </a>
 </aside>

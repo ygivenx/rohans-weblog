@@ -1,10 +1,12 @@
 """Utility functions for the blog app."""
 
 from functools import lru_cache
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import bleach
 import markdown
 from bleach.css_sanitizer import CSSSanitizer
+from django.conf import settings
 
 # Pagination constants
 POSTS_PER_PAGE = 10
@@ -114,3 +116,108 @@ def render_markdown(content: str) -> str:
     if not content:
         return ""
     return _render_markdown_cached(content)
+
+
+_INTERNAL_HOSTS = frozenset(
+    {"rohansweblog.com", "www.rohansweblog.com", "localhost", "127.0.0.1"}
+)
+_EXISTING_REF_KEYS = frozenset({"ref", "utm_source", "via"})
+_BOT_UA_TOKENS = (
+    "bot",
+    "crawler",
+    "spider",
+    "slurp",
+    "bingpreview",
+    "facebookexternalhit",
+    "twitterbot",
+    "linkedinbot",
+    "whatsapp",
+    "telegrambot",
+    "discordbot",
+    "curl/",
+    "wget/",
+    "python-requests",
+    "python-urllib",
+    "httpx",
+    "go-http-client",
+    "headlesschrome",
+    "lighthouse",
+    "ahrefs",
+    "semrush",
+    "mj12bot",
+    "dotbot",
+    "petalbot",
+    "bytespider",
+)
+
+
+def add_ref_param(url: str, ref: str | None = None) -> str:
+    """Append ?ref=rohansweblog.com to external HTTP(S) URLs unless already attributed."""
+    if not url or not isinstance(url, str):
+        return url or ""
+    raw = url.strip()
+    if not raw:
+        return ""
+
+    ref_value = (
+        ref if ref is not None else getattr(settings, "SITE_REF_NAME", "")
+    ).strip()
+    if not ref_value:
+        return raw
+
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return raw
+
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return raw
+
+    host = parts.hostname.lower()
+    if host in _INTERNAL_HOSTS or host.endswith(".rohansweblog.com"):
+        return raw
+
+    query_pairs = parse_qsl(parts.query, keep_blank_values=True)
+    if any(k.lower() in _EXISTING_REF_KEYS for k, _ in query_pairs):
+        return raw
+
+    query_pairs.append(("ref", ref_value))
+    return urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            parts.path,
+            urlencode(query_pairs, doseq=True),
+            parts.fragment,
+        )
+    )
+
+
+def is_bot_request(request) -> bool:
+    """Heuristic check to avoid counting known crawlers/scrapers in click counters."""
+    if request.method == "HEAD":
+        return True
+    ua = (request.META.get("HTTP_USER_AGENT") or "").strip().lower()
+    if not ua:
+        return False
+    return any(token in ua for token in _BOT_UA_TOKENS)
+
+
+def extract_internal_path(request) -> str:
+    """Extract a sanitized internal path (no host/query PII) from ?src= or Referer."""
+    src = (request.GET.get("src") or "").strip()
+    if src.startswith("/") and not src.startswith("//"):
+        return urlsplit(src).path[:300]
+
+    referer = (request.META.get("HTTP_REFERER") or "").strip()
+    if not referer:
+        return ""
+    try:
+        parts = urlsplit(referer)
+    except ValueError:
+        return ""
+    host = (parts.hostname or "").lower()
+    req_host = (request.get_host().split(":")[0] if request else "").lower()
+    if host and (host == req_host or host in _INTERNAL_HOSTS):
+        return parts.path[:300]
+    return ""

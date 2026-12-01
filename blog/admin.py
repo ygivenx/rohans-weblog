@@ -19,7 +19,10 @@ from .models import (
     Bookmark,
     Tag,
     FeedItem,
+    Inquiry,
+    OutboundClick,
     ProductUpdate,
+    ReferralLink,
     DailyBriefing,
     Digest,
     NewsletterEmail,
@@ -182,6 +185,7 @@ class ProductUpdateAdmin(admin.ModelAdmin):
         "owner",
         "repo",
         "price",
+        "click_count",
         "published_at",
         "is_visible",
     ]
@@ -190,6 +194,7 @@ class ProductUpdateAdmin(admin.ModelAdmin):
     ordering = ["-published_at", "-created_date"]
     readonly_fields = [
         "external_id",
+        "click_count",
         "raw_payload",
         "created_date",
         "updated_date",
@@ -473,3 +478,59 @@ class NewsletterEmailAdmin(admin.ModelAdmin):
     list_filter = ["jev_section", "jev_depth", "received_date", "label"]
     search_fields = ["subject", "sender", "sender_email", "canonical_url"]
     readonly_fields = ["message_id", "fetched_at", "jev_scored_at"]
+
+
+@admin.register(ReferralLink)
+class ReferralLinkAdmin(admin.ModelAdmin):
+    list_display = [
+        "slug",
+        "name",
+        "category",
+        "show_on_uses",
+        "is_affiliate",
+        "is_active",
+        "click_count",
+    ]
+    list_filter = ["category", "show_on_uses", "is_affiliate", "is_active"]
+    search_fields = ["slug", "name", "destination_url", "description"]
+    prepopulated_fields = {"slug": ("name",)}
+    readonly_fields = ["click_count", "created_date", "updated_date"]
+
+
+@admin.register(OutboundClick)
+class OutboundClickAdmin(admin.ModelAdmin):
+    list_display = [
+        "clicked_at",
+        "target_type",
+        "target_key",
+        "source_path",
+        "destination_url",
+    ]
+    list_filter = ["target_type", "clicked_at"]
+    search_fields = ["target_key", "destination_url", "source_path"]
+    date_hierarchy = "clicked_at"
+    readonly_fields = [
+        "target_type",
+        "target_key",
+        "destination_url",
+        "source_path",
+        "clicked_at",
+    ]
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(Inquiry)
+class InquiryAdmin(admin.ModelAdmin):
+    list_display = [
+        "created_date",
+        "name",
+        "email",
+        "company",
+        "topic",
+        "is_reviewed",
+    ]
+    list_filter = ["topic", "is_reviewed", "created_date"]
+    search_fields = ["name", "email", "company", "message"]
+    readonly_fields = ["source_page", "created_date"]

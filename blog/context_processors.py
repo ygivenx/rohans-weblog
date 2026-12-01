@@ -47,4 +47,6 @@ def all_tags(request):
     return {
         "all_tags": tags,
         "debug_mode": settings.DEBUG,
+        "analytics_website_id": getattr(settings, "ANALYTICS_WEBSITE_ID", ""),
+        "cal_booking_url": getattr(settings, "CAL_BOOKING_URL", ""),
     }

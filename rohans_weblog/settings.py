@@ -56,6 +56,9 @@ BRIEFING_EMAIL_SUBJECT = os.environ.get(
 BRIEFINGS_FEED_MIRROR = (
     os.environ.get("BRIEFINGS_FEED_MIRROR", "false").strip().lower() == "true"
 )
+ANALYTICS_WEBSITE_ID = os.environ.get("ANALYTICS_WEBSITE_ID", "").strip()
+SITE_REF_NAME = os.environ.get("SITE_REF_NAME", "rohansweblog.com").strip()
+CAL_BOOKING_URL = os.environ.get("CAL_BOOKING_URL", "").strip()
 
 # Allowed hosts - defaults to localhost for development
 ALLOWED_HOSTS = [
@@ -206,6 +209,10 @@ MEDIA_ROOT = BASE_DIR / "media"
 
 # Default primary key field type
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Send origin (https://rohansweblog.com/) on cross-origin HTTPS navigations
+# instead of Django's default "same-origin" which strips outbound Referer headers.
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 
 # Security settings for production
 if not DEBUG:
