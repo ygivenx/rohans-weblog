@@ -69,6 +69,8 @@ services:
       DAGU_HOME: /var/lib/dagu
       DAGU_DAGS_DIR: /app/dags
       DAGU_BASE_PATH: /jobs
+      DAGU_PUBLIC_URL: https://rohansweblog.com/jobs
+      DAGU_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS},127.0.0.1,localhost
       DAGU_TZ: America/Los_Angeles
       DAGU_AUTH_MODE: none
       DAGU_COORDINATOR_ENABLED: "false"
