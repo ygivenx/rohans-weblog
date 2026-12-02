@@ -940,6 +940,89 @@ class MonetizationTests(TestCase):
         self.assertLessEqual(len(features), 4)
         self.assertGreaterEqual(len(briefs), 5)
         self.assertEqual(sum(1 for c in selected if c.is_lead), 1)
+        self.assertIn("self_help", {c.section for c in selected})
+
+    def test_self_help_section_is_reserved_and_not_starved_by_news_beats(self):
+        from .intake import _section_theme_key
+        from .morning_digest import (
+            Candidate,
+            _build_synthesis_messages,
+            select_candidates_with_runner_ups,
+        )
+
+        # 10 high-scoring breaking-news stories across AI/Finance/Politics/Science
+        # plus 1 thoughtful Self-help essay (0.58 signal, 0.50 novelty) and 1 promo (0.28)
+        cands = []
+        news_sections = [
+            "ai",
+            "ai",
+            "ai",
+            "finance",
+            "finance",
+            "finance",
+            "politics",
+            "politics",
+            "science",
+            "science",
+        ]
+        for i, sec in enumerate(news_sections):
+            cands.append(
+                Candidate(
+                    id=f"news-{i}",
+                    date="2026-12-02",
+                    sender=f"News {i}",
+                    sender_email=f"news{i}@example.com",
+                    subject=f"Breaking {sec} #{i}",
+                    body="Breaking update with numbers.",
+                    links=[f"https://example.com/news-{i}"],
+                    p_signal=0.95 - i * 0.01,
+                    p_novelty=0.92 - i * 0.01,
+                    section=sec,
+                )
+            )
+        good_self_help = Candidate(
+            id="sh-good",
+            date="2026-12-02",
+            sender="Daybreak Health",
+            sender_email="hello@daybreak.example",
+            subject="Why brain fog shows up with normal labs",
+            body="Evidence-based clinical breakdown for everyday health.",
+            links=["https://daybreak.example/brain-fog"],
+            p_signal=0.58,
+            p_novelty=0.50,
+            section="self_help",
+        )
+        promo_self_help = Candidate(
+            id="sh-promo",
+            date="2026-12-02",
+            sender="Course Guru",
+            sender_email="sales@guru.example",
+            subject="Last chance 50% off productivity bootcamp!",
+            body="Buy now before midnight.",
+            links=["https://guru.example/sale"],
+            p_signal=0.28,
+            p_novelty=0.15,
+            section="self_help",
+        )
+        cands.extend([good_self_help, promo_self_help])
+
+        selected, _ = select_candidates_with_runner_ups(cands, max_items=9)
+        selected_ids = {c.id for c in selected}
+        self.assertEqual(len(selected), 9)
+        self.assertIn("sh-good", selected_ids)
+        self.assertNotIn("sh-promo", selected_ids)
+        self.assertEqual(
+            {c.section for c in selected},
+            {"ai", "finance", "politics", "self_help", "science"},
+        )
+
+        # Synthesis prompt keeps Self-help explicit and theme mapping covers all variants
+        msgs = _build_synthesis_messages(selected, "2026-12-02")
+        self.assertIn("SELF-HELP SECTION", msgs[0]["content"])
+        self.assertIn('"section_heading": "Self-help"', msgs[1]["content"])
+        self.assertEqual(_section_theme_key("Self-help"), "self-help")
+        self.assertEqual(_section_theme_key("self_help"), "self-help")
+        self.assertEqual(_section_theme_key("Personal growth"), "self-help")
 
     def test_magazine_digest_renders_klimt_plate_charts_and_edition_continuity(self):
         from datetime import date

@@ -69,27 +69,35 @@ JEV_DIGEST_QUESTIONS = {
     "signal": {
         "type": "noul",
         "instructions": (
-            "Does this email contain a high-signal article, analysis, or news briefing "
+            "Does this email contain a high-signal article, essay, analysis, or news briefing "
             "that a curious generalist technologist and investor would genuinely want to "
-            "read today in AI, finance/markets, politics/policy, self-help/craft, or "
-            "science/healthcare — as opposed to a Black Friday sale, promo, coupon, "
-            "gift guide, event invite, empty teaser, or hyper-niche B2B vertical vendor "
-            "dispute (e.g. a narrow dental-office software contract lawsuit)?"
+            "read today in AI, finance/markets, politics/policy, self-help/craft/personal health, "
+            "or science — as opposed to a pure Black Friday sale, coupon, gift guide, event invite, "
+            "empty teaser, or hyper-niche B2B vertical vendor dispute? Note: substantive essays on "
+            "habits, career/writing craft, psychology, longevity, or philosophy count as true even "
+            "if the author includes a brief course or book plug in the footer."
         ),
         "criteria": {
-            "true": "Substantive, broadly interesting article, research, major deal, policy shift, or deep essay.",
-            "false": "Promo, discount/sale, gift guide, invite, sponsor-only, hyper-niche trade-vendor spat, or fluff.",
+            "true": (
+                "Substantive, broadly interesting article, research, major deal, policy shift, "
+                "or thoughtful essay on craft, habits, personal health/longevity, psychology, or philosophy."
+            ),
+            "false": "Pure promo, discount/sale, gift guide, event invite, sponsor-only, hyper-niche trade-vendor spat, or fluff.",
         },
     },
     "novelty": {
         "type": "noul",
         "instructions": (
             "Does this present a genuinely new development, empirical benchmark, release, "
-            "major M&A deal, research milestone, or original analysis rather than a generic rehash?"
+            "major M&A deal, research milestone, original analysis, or a sharp mental model, "
+            "counterintuitive synthesis, or actionable craft/health insight rather than a generic rehash?"
         ),
         "criteria": {
-            "true": "New development, original data, release, major deal, breakthrough, or fresh analysis.",
-            "false": "Recycled commentary or routine boilerplate.",
+            "true": (
+                "New development, original data, release, major deal, breakthrough, fresh analysis, "
+                "or a sharp, actionable framework or perspective."
+            ),
+            "false": "Recycled commentary, cliches, or routine boilerplate.",
         },
     },
     "section": {
@@ -99,8 +107,16 @@ JEV_DIGEST_QUESTIONS = {
             "ai": "Artificial intelligence, LLMs, agents, chips/GPUs, inference hardware, coding tools, ML research, software engineering",
             "finance": "Markets, macroeconomics, stocks, M&A/acquisitions (including pharma/biotech/tech buyouts), IPOs, valuations, investing, business economics, crypto",
             "politics": "Legislation, public policy, regulation, export controls, geopolitics, national security, elections, government, history, public affairs",
-            "self_help": "Personal productivity, habits, writing/career craft, creativity, philosophy, everyday life advice",
-            "science": "Empirical science, mathematics proofs, medicine/clinical milestones, biology, biotech science, batteries/energy physics, climate, space",
+            "self_help": (
+                "Personal productivity, habits, writing/career craft, cognitive & mental health, "
+                "personal health/fitness/longevity guidance for individuals, psychology, relationships, "
+                "creativity, philosophy, humanism, everyday life & personal finance advice"
+            ),
+            "science": (
+                "Empirical research, mathematics proofs, clinical trials/biotech/pharma science, "
+                "biology, physics, batteries/energy, climate, space "
+                "(use self_help for individual health, fitness, longevity, or mental-wellness advice)"
+            ),
         },
     },
     "depth": {
@@ -901,18 +917,27 @@ def select_candidates_with_runner_ups(
     candidates,
     *,
     min_signal=0.65,
+    self_help_min_signal=0.55,
     max_items=9,
     max_per_sender=2,
     max_per_section=3,
     max_runner_ups=6,
+    reserve_sections=True,
 ):
     """
-    Rank candidates by composite score, apply sender/section diversity caps,
-    assign feature/short pacing, and collect runner-ups for 'Also in this morning's inbox'.
+    Rank candidates by composite score, guarantee breadth across available sections
+    (so Self-help and other quieter beats aren't crowded out by breaking AI/Finance news),
+    apply sender/section diversity caps, assign feature/short pacing, and collect
+    runner-ups for 'Also in this morning's inbox'.
     """
     eligible = []
     for c in candidates:
-        if c.p_signal < min_signal:
+        threshold = (
+            min(min_signal, self_help_min_signal)
+            if (c.section == "self_help" and min_signal > 0)
+            else min_signal
+        )
+        if c.p_signal < threshold:
             continue
         multi_boost = min(1.0, max(0, c.source_count - 1) / 2.0)
         hs_boost = 1.0 if c.in_hackerstack else 0.0
@@ -927,12 +952,31 @@ def select_candidates_with_runner_ups(
     eligible.sort(key=lambda c: (-c.score, c.subject.lower()))
 
     selected = []
+    selected_ids = set()
     runner_ups = []
     sender_counts = {}
     section_counts = {}
     runner_senders = set()
 
+    # Pass 1: reserve the highest-scoring story in each distinct section present
+    if reserve_sections and max_items > 0:
+        for c in eligible:
+            if len(selected) >= max_items:
+                break
+            if section_counts.get(c.section, 0) > 0:
+                continue
+            sender_key = (c.sender_email or c.sender).lower()
+            if sender_counts.get(sender_key, 0) >= max_per_sender:
+                continue
+            selected.append(c)
+            selected_ids.add(id(c))
+            sender_counts[sender_key] = sender_counts.get(sender_key, 0) + 1
+            section_counts[c.section] = 1
+
+    # Pass 2: fill remaining slots by composite score, then populate runner-ups
     for c in eligible:
+        if id(c) in selected_ids:
+            continue
         sender_key = (c.sender_email or c.sender).lower()
         can_select = (
             len(selected) < max_items
@@ -941,13 +985,10 @@ def select_candidates_with_runner_ups(
         )
         if can_select:
             selected.append(c)
+            selected_ids.add(id(c))
             sender_counts[sender_key] = sender_counts.get(sender_key, 0) + 1
             section_counts[c.section] = section_counts.get(c.section, 0) + 1
-        elif (
-            len(runner_ups) < max_runner_ups
-            and sender_key not in runner_senders
-            and c.p_signal >= min_signal
-        ):
+        elif len(runner_ups) < max_runner_ups and sender_key not in runner_senders:
             runner_ups.append(c)
             runner_senders.add(sender_key)
 
@@ -1059,10 +1100,17 @@ def _build_synthesis_messages(selected, digest_date):
         "is a multi-story roundup containing two major distinct stories (e.g. a formal math "
         "proof AND a medical transplant), split them into separate items in the right section "
         "— or focus cleanly on the single most important story.\n"
-        "- If a dossier story clearly belongs in a better section (e.g., a $41B pharma buyout "
-        "in Finance rather than Science), you may place it in the right Morning Digest section "
-        "(AI, Finance, Politics, Self-help, Science). Cover every dossier email — never drop one "
-        "unless it is a pure duplicate.\n\n"
+        "- Order sections canonically: AI, Finance, Politics, Self-help, Science (omitting any "
+        "section that genuinely has zero fitting stories). If a dossier story clearly belongs in "
+        "a better section (e.g., a $41B pharma buyout in Finance rather than Science), you may "
+        "place it in the right Morning Digest section. Cover every dossier email — never drop one "
+        "unless it is a pure duplicate.\n"
+        "- SELF-HELP SECTION: Keep the `Self-help` section whenever the dossier includes "
+        "`Self-help` stories — do not fold them back into `AI`, `Finance`, or `Science`. If the "
+        "dossier has no pre-assigned `Self-help` stories, look for one genuinely strong story (or "
+        "distinct item in a roundup) touching personal craft, career judgment, habits, "
+        "cognitive/mental health, longevity, philosophy, or how to live and work well, and place "
+        "it under `Self-help` — only omit `Self-help` when nothing in today's dossier truly fits.\n\n"
         "STRUCTURE & DEPTH:\n"
         "- `title`: sharp, specific Economist/Stratechery edition headline (<= 92 chars) naming "
         "2-3 concrete subjects from today's issue. NEVER use filler ('Key Developments', "

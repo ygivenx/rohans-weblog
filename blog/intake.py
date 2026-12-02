@@ -571,6 +571,8 @@ _SECTION_THEME_MAP = {
     "policy": "politics",
     "self-help": "self-help",
     "self help": "self-help",
+    "self_help": "self-help",
+    "personal growth": "self-help",
     "craft": "self-help",
     "science": "science",
     "science note": "science",
