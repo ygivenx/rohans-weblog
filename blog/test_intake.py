@@ -389,3 +389,22 @@ class RepoMetaAndChartNormalizationTests(TestCase):
         self.assertIn("**What changed:** Shipped v1.0.0.", gh_md)
         self.assertIn("uv tool install agent-os", gh_md)
         self.assertIn("https://news.ycombinator.com/item?id=123", gh_md)
+
+    def test_submit_digest_reuses_existing_tag_by_slug_without_integrity_error(self):
+        from .models import Tag
+
+        Series.objects.create(slug="github-weekly", name="GitHub Weekly Roundup")
+        existing = Tag.objects.create(name="Open Source")
+        self.assertEqual(existing.slug, "open-source")
+        digest, created = submit_digest(
+            series="github-weekly",
+            title="Tag collision regression",
+            digest_date="2026-12-08",
+            body="Body text.",
+            tags=["open-source", "Open Source", "ai", "AI"],
+        )
+        self.assertTrue(created)
+        tag_slugs = set(digest.tags.values_list("slug", flat=True))
+        self.assertIn("open-source", tag_slugs)
+        self.assertIn("ai", tag_slugs)
+        self.assertEqual(Tag.objects.filter(slug="open-source").count(), 1)

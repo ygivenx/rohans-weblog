@@ -1463,8 +1463,24 @@ def submit_digest(
     digest.agent = agent
     digest.save()
 
-    names = list(dict.fromkeys([series_obj.slug, *tag_list]))
-    digest.tags.set([Tag.objects.get_or_create(name=n)[0] for n in names])
+    resolved_tags = []
+    seen_tag_slugs = set()
+    for n in [series_obj.slug, *tag_list]:
+        clean_name = str(n).strip()[:50]
+        tag_slug = slugify(clean_name)[:50]
+        if not tag_slug or tag_slug in seen_tag_slugs:
+            continue
+        seen_tag_slugs.add(tag_slug)
+        tag_obj = (
+            Tag.objects.filter(slug=tag_slug).first()
+            or Tag.objects.filter(name__iexact=clean_name).first()
+        )
+        if tag_obj is None:
+            tag_obj, _ = Tag.objects.get_or_create(
+                slug=tag_slug, defaults={"name": clean_name}
+            )
+        resolved_tags.append(tag_obj)
+    digest.tags.set(resolved_tags)
 
     if series_obj.auto_publish and (
         created or digest.status == Digest.STATUS_PUBLISHED
