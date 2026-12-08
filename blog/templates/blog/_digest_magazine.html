@@ -1,4 +1,4 @@
-{% load outbound_links %}<article class="dg-magazine">
+{% load outbound_links %}<article class="dg-magazine{% if digest.series.slug == 'github-weekly' %} dg-github-weekly{% endif %}">
     <!-- ================= Masthead ================= -->
     <div class="dg-masthead">
         <div class="dg-dateline">
@@ -103,6 +103,10 @@
                     {% endif %}
                 </h3>
 
+                {% if digest.series.slug == 'github-weekly' and item.repo_meta %}
+                    {% include 'blog/_digest_github_repo_card.html' %}
+                {% endif %}
+
                 {% if item.dek %}
                 <p class="dg-story-dek">{{ item.dek }}</p>
                 {% endif %}
@@ -187,11 +191,11 @@
         {% endfor %}
     </div>
 
-    <!-- ================= Also in this morning's inbox ================= -->
+    <!-- ================= Also / Runner-ups ================= -->
     {% if payload.also_in_inbox %}
     <section class="dg-inbox" id="also-in-inbox" aria-labelledby="dg-inbox-h">
-        <div class="dg-eyebrow">Also on the desk</div>
-        <h2 id="dg-inbox-h" class="dg-inbox-title">Also in this morning&rsquo;s inbox</h2>
+        <div class="dg-eyebrow">{{ payload.also_eyebrow|default:"Also on the desk" }}</div>
+        <h2 id="dg-inbox-h" class="dg-inbox-title">{% if payload.also_heading %}{{ payload.also_heading }}{% else %}Also in this morning&rsquo;s inbox{% endif %}</h2>
         <ul class="dg-inbox-list">
             {% for row in payload.also_in_inbox %}
             <li class="dg-inbox-item">
@@ -199,7 +203,7 @@
                 <a href="{{ row.url|outbound_url }}" target="_blank" rel="noopener" data-outbound="digest-inbox">
                     {% if row.sender %}<span class="dg-inbox-sender">{{ row.sender }}</span>{% endif %}
                     <span class="dg-inbox-subj">{{ row.title }}</span>
-                    <span class="dg-inbox-open">Read &nearr;</span>
+                    <span class="dg-inbox-open">{{ payload.also_cta|default:"Read" }} &nearr;</span>
                 </a>
                 {% else %}
                 <div class="dg-inbox-plain">
@@ -227,7 +231,7 @@
             {{ digest.series.name }}
             {% if payload.edition_number %}&middot; Edition No. {{ payload.edition_number }}{% endif %}
             &middot; {{ digest.digest_date|date:"F j, Y" }}
-            {% if payload.meta.triaged_count %}&middot; {{ payload.meta.triaged_count }} newsletters triaged{% endif %}
+            {% if payload.meta.triaged_count %}&middot; {{ payload.meta.triaged_count }} {{ payload.meta.triaged_label|default:"newsletters triaged" }}{% endif %}
         </span>
         {% if artwork %}
         <span class="dg-colophon-art">

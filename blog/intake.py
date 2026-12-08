@@ -16,6 +16,7 @@ import imaplib
 import ipaddress
 import json
 import logging
+import math
 import random
 import re
 import secrets
@@ -577,6 +578,14 @@ _SECTION_THEME_MAP = {
     "science": "science",
     "science note": "science",
     "health": "science",
+    "agents & workflows": "ai",
+    "models & inference": "science",
+    "evals, data & infra": "finance",
+    "developer tools & systems": "self-help",
+    "agents & mcp": "ai",
+    "inference & model systems": "science",
+    "evals, retrieval & data": "finance",
+    "ai engineering infrastructure": "self-help",
 }
 
 
@@ -614,7 +623,7 @@ def _normalize_chart(chart, field_prefix):
             value = float(bar.get("value"))
         except (TypeError, ValueError):
             continue
-        if not label or value < 0:
+        if not label or not math.isfinite(value) or value < 0:
             continue
         _reject_disallowed_html(
             f"{label} {display}", f"{field_prefix}.chart.bars[{b_idx}]"
@@ -668,6 +677,150 @@ def _normalize_sources(raw_sources, field_prefix):
     return out
 
 
+_VALID_LICENSE_CLASSES = {
+    "permissive",
+    "weak_copyleft",
+    "strong_copyleft",
+    "custom",
+    "unknown",
+}
+
+
+def _normalize_repo_meta(raw_meta, field_prefix):
+    """Validate and preserve optional GitHub Weekly `repo_meta` practitioner metadata."""
+    if not isinstance(raw_meta, dict) or not raw_meta:
+        return None
+
+    def _clean_str(key, max_len=360):
+        val = _strip_md_control(raw_meta.get(key, ""))
+        if not val:
+            return ""
+        _reject_disallowed_html(val, f"{field_prefix}.repo_meta.{key}")
+        return val[:max_len]
+
+    def _clean_int(key, default=0):
+        val = raw_meta.get(key, default)
+        if isinstance(val, bool):
+            return default
+        try:
+            n = int(val)
+        except (TypeError, ValueError):
+            return default
+        return max(0, n)
+
+    def _clean_float(key, default=0.0):
+        val = raw_meta.get(key, default)
+        if isinstance(val, bool):
+            return default
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return default
+        if not math.isfinite(num) or num < 0:
+            return default
+        return round(num, 1)
+
+    lic_class = _clean_str("license_class", 32).lower()
+    if lic_class not in _VALID_LICENSE_CLASSES:
+        lic_class = "unknown"
+
+    evidence_pills = []
+    if isinstance(raw_meta.get("evidence_pills"), list):
+        for idx, pill in enumerate(raw_meta["evidence_pills"][:5]):
+            pt = _strip_md_control(pill)
+            if pt:
+                _reject_disallowed_html(
+                    pt, f"{field_prefix}.repo_meta.evidence_pills[{idx}]"
+                )
+                evidence_pills.append(pt[:60])
+
+    quick_try = []
+    if isinstance(raw_meta.get("quick_try"), list):
+        for idx, cmd in enumerate(raw_meta["quick_try"][:2]):
+            ct = _strip_md_control(cmd).replace("\n", " ").strip()
+            if ct:
+                _reject_disallowed_html(
+                    ct, f"{field_prefix}.repo_meta.quick_try[{idx}]"
+                )
+                quick_try.append(ct[:200])
+
+    discussions = []
+    if isinstance(raw_meta.get("discussions"), list):
+        for idx, disc in enumerate(raw_meta["discussions"][:2]):
+            if not isinstance(disc, dict):
+                continue
+            d_source = _strip_md_control(disc.get("source", ""))[:40]
+            d_title = _strip_md_control(disc.get("title", ""))[:180]
+            d_date = _strip_md_control(disc.get("date", ""))[:20]
+            d_url = _strip_md_control(disc.get("url", ""))
+            _reject_disallowed_html(
+                f"{d_source} {d_title} {d_date}",
+                f"{field_prefix}.repo_meta.discussions[{idx}]",
+            )
+            if d_url:
+                if (
+                    not re.match(r"^https?://", d_url, re.IGNORECASE)
+                    or is_tracking_redirect_url(d_url)
+                    or is_junk_newsletter_url(d_url)
+                ):
+                    d_url = ""
+                else:
+                    d_url = clean_public_url(d_url)
+            if not d_source or not d_url:
+                continue
+            try:
+                pts = max(0, int(disc.get("points") or 0))
+            except (TypeError, ValueError):
+                pts = 0
+            try:
+                cmts = max(0, int(disc.get("comments") or 0))
+            except (TypeError, ValueError):
+                cmts = 0
+            discussions.append(
+                {
+                    "source": d_source,
+                    "title": d_title,
+                    "url": d_url,
+                    "date": d_date,
+                    "points": pts,
+                    "comments": cmts,
+                    "in_window": bool(disc.get("in_window")),
+                }
+            )
+
+    hs_url = _clean_str("hackerstack_url", 240)
+    if hs_url and not hs_url.startswith("/hackerstack/"):
+        hs_url = ""
+
+    return {
+        "full_name": _clean_str("full_name", 160),
+        "stars": _clean_int("stars"),
+        "forks": _clean_int("forks"),
+        "avg_stars_per_day": _clean_float("avg_stars_per_day"),
+        "age_days": _clean_int("age_days"),
+        "language": _clean_str("language", 60),
+        "license_spdx": _clean_str("license_spdx", 60),
+        "license_class": lic_class,
+        "license_label": _clean_str("license_label", 90),
+        "release_tag": _clean_str("release_tag", 80),
+        "release_date": _clean_str("release_date", 20),
+        "pushed_date": _clean_str("pushed_date", 20),
+        "discovery_reason": _clean_str("discovery_reason", 40),
+        "is_watchlist": bool(raw_meta.get("is_watchlist")),
+        "substance_kind": _clean_str("substance_kind", 32),
+        "evidence_pills": evidence_pills,
+        "requirements": _clean_str("requirements", 240),
+        "what_changed": _clean_str("what_changed", 360),
+        "stack_fit": _clean_str("stack_fit", 240),
+        "adopt_when": _clean_str("adopt_when", 360),
+        "skip_caveat": _clean_str("skip_caveat", 360),
+        "incumbent_comparison": _clean_str("incumbent_comparison", 360),
+        "quick_try": quick_try,
+        "discussions": discussions,
+        "hackerstack_url": hs_url,
+    }
+
+
 def normalize_structured_payload(
     sections,
     *,
@@ -679,6 +832,9 @@ def normalize_structured_payload(
     top_stories=None,
     through_line="",
     also_in_inbox=None,
+    also_eyebrow="",
+    also_heading="",
+    also_cta="",
     meta=None,
 ):
     """Validate and normalize a structured Morning Digest payload for both Markdown & magazine rendering."""
@@ -824,6 +980,7 @@ def normalize_structured_payload(
                 url = next((s["url"] for s in sources if s.get("url")), "")
 
             chart = _normalize_chart(item.get("chart"), prefix)
+            repo_meta = _normalize_repo_meta(item.get("repo_meta"), prefix)
 
             base_anchor = (
                 slugify(f"{sec_slug}-{title[:48]}") or f"story-{s_idx}-{i_idx}"
@@ -854,6 +1011,8 @@ def normalize_structured_payload(
                 "section_heading": heading,
                 "section_theme": theme,
             }
+            if repo_meta is not None:
+                entry["repo_meta"] = repo_meta
             norm_items.append(entry)
             story_lookup[title.lower()] = entry
             all_items_flat.append(entry)
@@ -939,6 +1098,27 @@ def normalize_structured_payload(
     if tl_text:
         _reject_disallowed_html(tl_text, "through_line")
 
+    also_eyebrow_text = _strip_md_control(also_eyebrow)
+    if also_eyebrow_text:
+        _reject_disallowed_html(also_eyebrow_text, "also_eyebrow")
+
+    also_heading_text = _strip_md_control(also_heading)
+    if also_heading_text:
+        _reject_disallowed_html(also_heading_text, "also_heading")
+
+    also_cta_text = _strip_md_control(also_cta)
+    if also_cta_text:
+        _reject_disallowed_html(also_cta_text, "also_cta")
+
+    norm_meta = dict(meta) if isinstance(meta, dict) else {}
+    if "triaged_label" in norm_meta:
+        triaged_lbl = _strip_md_control(norm_meta.get("triaged_label", ""))
+        if triaged_lbl:
+            _reject_disallowed_html(triaged_lbl, "meta.triaged_label")
+            norm_meta["triaged_label"] = triaged_lbl
+        else:
+            norm_meta.pop("triaged_label", None)
+
     norm_inbox = []
     if isinstance(also_in_inbox, list):
         for idx, row in enumerate(also_in_inbox[:12]):
@@ -958,7 +1138,7 @@ def normalize_structured_payload(
                 iurl = clean_public_url(iurl)
             norm_inbox.append({"sender": sender, "title": ititle, "url": iurl})
 
-    return {
+    result = {
         "schema_version": 2,
         "edition_headline": headline_text,
         "edition_number": edition_number,
@@ -969,8 +1149,15 @@ def normalize_structured_payload(
         "sections": norm_sections,
         "through_line": tl_text,
         "also_in_inbox": norm_inbox,
-        "meta": meta if isinstance(meta, dict) else {},
+        "meta": norm_meta,
     }
+    if also_eyebrow_text:
+        result["also_eyebrow"] = also_eyebrow_text
+    if also_heading_text:
+        result["also_heading"] = also_heading_text
+    if also_cta_text:
+        result["also_cta"] = also_cta_text
+    return result
 
 
 def structured_payload_to_markdown(payload):
@@ -1009,6 +1196,58 @@ def structured_payload_to_markdown(payload):
             url = item.get("url") or ""
             parts.append(f"### [{title}]({url})" if url else f"### {title}")
             parts.append("")
+            rm = item.get("repo_meta")
+            if isinstance(rm, dict) and rm:
+                pill_bits = []
+                if rm.get("stars"):
+                    pill_bits.append(f"{rm['stars']:,} stars")
+                if rm.get("language"):
+                    pill_bits.append(rm["language"])
+                if rm.get("license_label"):
+                    pill_bits.append(f"License: {rm['license_label']}")
+                if rm.get("release_tag"):
+                    rel_bit = rm["release_tag"]
+                    if rm.get("release_date"):
+                        rel_bit = f"{rel_bit} ({rm['release_date']})"
+                    pill_bits.append(f"Release: {rel_bit}")
+                elif rm.get("pushed_date"):
+                    pill_bits.append(f"Pushed: {rm['pushed_date']}")
+                if pill_bits:
+                    parts.append("`" + " · ".join(pill_bits) + "`")
+                    parts.append("")
+                decision_lines = []
+                if rm.get("what_changed"):
+                    decision_lines.append(f"- **What changed:** {rm['what_changed']}")
+                if rm.get("stack_fit"):
+                    decision_lines.append(f"- **Stack fit:** {rm['stack_fit']}")
+                if rm.get("adopt_when"):
+                    decision_lines.append(f"- **Adopt when:** {rm['adopt_when']}")
+                if rm.get("skip_caveat"):
+                    decision_lines.append(f"- **Skip / caveat:** {rm['skip_caveat']}")
+                if rm.get("incumbent_comparison"):
+                    decision_lines.append(
+                        f"- **Vs. incumbents:** {rm['incumbent_comparison']}"
+                    )
+                if decision_lines:
+                    parts.extend(decision_lines)
+                    parts.append("")
+                if rm.get("quick_try"):
+                    parts.append("```bash")
+                    for cmd in rm["quick_try"]:
+                        parts.append(cmd)
+                    parts.append("```")
+                    parts.append("")
+                if rm.get("discussions"):
+                    disc_bits = [
+                        f"[{d['source']} ({d['date']}, {d['points']} pts, {d['comments']} comments)]({d['url']})"
+                        for d in rm["discussions"]
+                        if d.get("url")
+                    ]
+                    if disc_bits:
+                        parts.append(
+                            "*Community discussions: " + " · ".join(disc_bits) + "*"
+                        )
+                        parts.append("")
             if item.get("dek"):
                 parts.append(f"*{item['dek']}*")
                 parts.append("")
@@ -1039,9 +1278,10 @@ def structured_payload_to_markdown(payload):
                 parts.append("")
 
     if payload.get("also_in_inbox"):
+        also_heading = payload.get("also_heading") or "Also in this morning's inbox"
         parts.append("---")
         parts.append("")
-        parts.append("## Also in this morning's inbox")
+        parts.append(f"## {also_heading}")
         parts.append("")
         for row in payload["also_in_inbox"]:
             label = f"**{row['sender']}** — " if row.get("sender") else ""
@@ -1071,6 +1311,9 @@ def sections_to_markdown(
     ticker_label="",
     through_line="",
     also_in_inbox=None,
+    also_eyebrow="",
+    also_heading="",
+    also_cta="",
 ):
     """Deterministically compile structured sections/tickers/lede into canonical Markdown."""
     normalized = normalize_structured_payload(
@@ -1081,6 +1324,9 @@ def sections_to_markdown(
         ticker_label=ticker_label,
         through_line=through_line,
         also_in_inbox=also_in_inbox,
+        also_eyebrow=also_eyebrow,
+        also_heading=also_heading,
+        also_cta=also_cta,
     )
     return structured_payload_to_markdown(normalized)
 
@@ -1133,6 +1379,9 @@ def submit_digest(
     top_stories=None,
     through_line="",
     also_in_inbox=None,
+    also_eyebrow="",
+    also_heading="",
+    also_cta="",
     meta=None,
     external_id="",
     tags=None,
@@ -1175,6 +1424,9 @@ def submit_digest(
             top_stories=top_stories,
             through_line=through_line,
             also_in_inbox=also_in_inbox,
+            also_eyebrow=also_eyebrow,
+            also_heading=also_heading,
+            also_cta=also_cta,
             meta=meta,
         )
         body = structured_payload_to_markdown(structured_payload)

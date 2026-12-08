@@ -1,0 +1,80 @@
+description: Discover breakout GitHub AI repos and established-project releases, triage with Jev, and submit the weekly GitHub Weekly Roundup digest (published or draft per Series.auto_publish policy).
+schedule: "0 8 * * 4"
+catchup_window: "6h"
+overlap_policy: skip
+tags:
+  - digest
+  - weekly
+  - github
+  - ai
+working_dir: /app
+max_active_runs: 1
+hist_retention_days: 90
+env:
+  - PYTHONUNBUFFERED: "1"
+  - DJANGO_DEBUG: "${DJANGO_DEBUG}"
+  - DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS}"
+  - POSTGRES_DB: "${POSTGRES_DB}"
+  - POSTGRES_USER: "${POSTGRES_USER}"
+  - POSTGRES_HOST: "${POSTGRES_HOST}"
+secrets:
+  - name: DJANGO_SECRET_KEY
+    provider: env
+    key: DJANGO_SECRET_KEY
+  - name: POSTGRES_PASSWORD
+    provider: env
+    key: POSTGRES_PASSWORD
+  - name: GITHUB_TOKEN
+    provider: env
+    key: GITHUB_TOKEN
+  - name: JEV_API_KEY
+    provider: env
+    key: JEV_API_KEY
+  - name: OPENAI_API_KEY
+    provider: env
+    key: OPENAI_API_KEY
+params:
+  - DAYS: "7"
+  - MAX_ITEMS: "10"
+  - MIN_STARS: "50"
+  - DATE: ""
+  - EXTRA_ARGS: ""
+steps:
+  - name: resolve_date
+    run: |
+      python -c "
+      import sys
+      from datetime import datetime, timezone
+      override = (sys.argv[1] if len(sys.argv) > 1 else '').strip()
+      print(override or datetime.now(timezone.utc).date().isoformat())
+      " "${DATE}"
+    output: EDITION_DATE
+  - name: generate
+    depends:
+      - resolve_date
+    run: python manage.py generate_github_roundup --date "${EDITION_DATE}" --days "${DAYS}" --max-items "${MAX_ITEMS}" --min-stars "${MIN_STARS}" --require-edition --require-token ${EXTRA_ARGS}
+    retry_policy:
+      limit: 3
+      interval_sec: 300
+  - name: verify
+    depends:
+      - generate
+    run: |
+      EDITION_DATE="${EDITION_DATE}" python -c "
+      import os, django
+      os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'rohans_weblog.settings')
+      django.setup()
+      from blog.github_roundup import GitHubRoundupError, verify_github_roundup_edition
+      target = os.environ.get('EDITION_DATE', '').strip()
+      try:
+          info = verify_github_roundup_edition(target)
+      except GitHubRoundupError as exc:
+          raise SystemExit(f'Verification failed: {exc}')
+      print(
+          f'Verified Edition #{info[\"edition_number\"]} ({info[\"date\"]}): '
+          f'{info[\"title\"]} [status={info[\"status\"]}, stories={info[\"story_count\"]}, '
+          f'fallback={info[\"fallback_mode\"]}] {info[\"url\"]}'
+      )
+      for w in info['warnings']:
+          print(f'Warning: {w}')
+      "

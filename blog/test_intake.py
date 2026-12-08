@@ -304,3 +304,88 @@ class AdminTests(IntakeTestBase):
         save("draft")
         d.refresh_from_db()
         self.assertEqual((d.status, FeedItem.objects.count()), ("draft", 0))
+
+
+class RepoMetaAndChartNormalizationTests(TestCase):
+    def test_repo_meta_preserves_validated_fields_and_morning_digest_is_unchanged(self):
+        from blog.intake import (
+            normalize_structured_payload,
+            structured_payload_to_markdown,
+        )
+
+        # Morning Digest payload (no repo_meta) must have no repo_meta key and clean Markdown
+        md_norm = normalize_structured_payload(
+            [
+                {
+                    "heading": "AI",
+                    "items": [
+                        {
+                            "title": "Inference Update",
+                            "url": "https://example.com/ai",
+                            "summary": "Latency improved across benchmarks.",
+                        }
+                    ],
+                }
+            ]
+        )
+        self.assertNotIn("repo_meta", md_norm["sections"][0]["items"][0])
+        md_text = structured_payload_to_markdown(md_norm)
+        self.assertNotIn("What changed:", md_text)
+
+        # GitHub payload with repo_meta preserves validated fields and rejects bad URLs/NaN
+        gh_norm = normalize_structured_payload(
+            [
+                {
+                    "heading": "Agents & MCP",
+                    "items": [
+                        {
+                            "title": "acme/agent-os",
+                            "url": "https://github.com/acme/agent-os",
+                            "summary": "Deterministic MCP runtime.",
+                            "chart": {
+                                "title": "Average Stars/Day Since Creation",
+                                "bars": [
+                                    {"label": "a", "value": float("nan")},
+                                    {"label": "b", "value": 100.0},
+                                    {"label": "c", "value": 50.0},
+                                ],
+                            },
+                            "repo_meta": {
+                                "full_name": "acme/agent-os",
+                                "stars": 1500,
+                                "language": "Python",
+                                "license_spdx": "MIT",
+                                "license_class": "permissive",
+                                "license_label": "Permissive · MIT",
+                                "what_changed": "Shipped v1.0.0.",
+                                "adopt_when": "You run Python MCP tools.",
+                                "skip_caveat": "Requires Python 3.11+.",
+                                "quick_try": ["uv tool install agent-os"],
+                                "hackerstack_url": "/hackerstack/?category=agents&q=agent-os",
+                                "discussions": [
+                                    {
+                                        "source": "Hacker News",
+                                        "title": "Show HN",
+                                        "url": "https://news.ycombinator.com/item?id=123",
+                                        "date": "2026-12-05",
+                                        "points": 200,
+                                        "comments": 50,
+                                        "in_window": True,
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                }
+            ]
+        )
+        item = gh_norm["sections"][0]["items"][0]
+        self.assertEqual(item["section_theme"], "ai")
+        self.assertEqual(len(item["chart"]["bars"]), 2)
+        self.assertEqual(item["repo_meta"]["license_class"], "permissive")
+        self.assertEqual(item["repo_meta"]["quick_try"], ["uv tool install agent-os"])
+        self.assertEqual(len(item["repo_meta"]["discussions"]), 1)
+        gh_md = structured_payload_to_markdown(gh_norm)
+        self.assertIn("**What changed:** Shipped v1.0.0.", gh_md)
+        self.assertIn("uv tool install agent-os", gh_md)
+        self.assertIn("https://news.ycombinator.com/item?id=123", gh_md)

@@ -1,0 +1,71 @@
+{% load outbound_links %}{% with rm=item.repo_meta %}
+<div class="dg-gh-card" aria-label="Repository decision card for {{ item.title }}">
+    <div class="dg-gh-pills">
+        <span class="dg-gh-pill dg-gh-pill-stars">&#9733; {{ rm.stars }}</span>
+        {% if rm.language %}
+        <span class="dg-gh-pill dg-gh-pill-lang">{{ rm.language }}</span>
+        {% endif %}
+        {% if rm.license_label %}
+        <span class="dg-gh-pill dg-gh-pill-lic dg-gh-lic-{{ rm.license_class|default:'unknown' }}">License: {{ rm.license_label }}</span>
+        {% endif %}
+        {% if rm.release_tag %}
+        <span class="dg-gh-pill dg-gh-pill-rel">{% if rm.is_watchlist %}Established release {% else %}Release {% endif %}{{ rm.release_tag }}{% if rm.release_date %} &middot; {{ rm.release_date }}{% endif %}</span>
+        {% elif rm.pushed_date %}
+        <span class="dg-gh-pill dg-gh-pill-push">Pushed {{ rm.pushed_date }}</span>
+        {% endif %}
+    </div>
+
+    {% if rm.what_changed or rm.stack_fit or rm.adopt_when or rm.skip_caveat %}
+    <dl class="dg-gh-decision">
+        {% if rm.what_changed %}
+        <div class="dg-gh-row">
+            <dt>What changed</dt>
+            <dd>{{ rm.what_changed }}</dd>
+        </div>
+        {% endif %}
+        {% if rm.stack_fit %}
+        <div class="dg-gh-row">
+            <dt>Stack fit</dt>
+            <dd>{{ rm.stack_fit }}{% if rm.evidence_pills %} &middot; {{ rm.evidence_pills|join:", " }}{% endif %}</dd>
+        </div>
+        {% endif %}
+        {% if rm.adopt_when or rm.skip_caveat %}
+        <div class="dg-gh-row">
+            <dt>Adopt / skip</dt>
+            <dd>{% if rm.adopt_when %}<strong>Adopt:</strong> {{ rm.adopt_when }}{% endif %}{% if rm.adopt_when and rm.skip_caveat %} &middot; {% endif %}{% if rm.skip_caveat %}<strong>Skip/caveat:</strong> {{ rm.skip_caveat }}{% endif %}</dd>
+        </div>
+        {% endif %}
+        {% if rm.incumbent_comparison %}
+        <div class="dg-gh-row">
+            <dt>Vs. incumbents</dt>
+            <dd>{{ rm.incumbent_comparison }}</dd>
+        </div>
+        {% endif %}
+    </dl>
+    {% endif %}
+
+    {% if rm.quick_try %}
+    <div class="dg-gh-quicktry">
+        <span class="dg-gh-qt-label">Quick try (from README)</span>
+        <pre><code>{% for cmd in rm.quick_try %}{{ cmd }}{% if not forloop.last %}
+{% endif %}{% endfor %}</code></pre>
+    </div>
+    {% endif %}
+
+    {% if rm.discussions or rm.hackerstack_url %}
+    <div class="dg-gh-discussions">
+        {% if rm.discussions %}
+        <span class="dg-gh-disc-label">Discussions</span>
+        {% for d in rm.discussions %}
+            {% if not forloop.first %}<span class="dg-dot" aria-hidden="true">&middot;</span>{% endif %}
+            <a href="{{ d.url|outbound_url }}" target="_blank" rel="noopener" data-outbound="digest">{{ d.source }} ({{ d.date }}, {{ d.points }} pts, {{ d.comments }} comments)</a>
+        {% endfor %}
+        {% endif %}
+        {% if rm.hackerstack_url %}
+            {% if rm.discussions %}<span class="dg-dot" aria-hidden="true">&middot;</span>{% endif %}
+            <a href="{{ rm.hackerstack_url }}" class="dg-gh-hs-link">Browse in HackerStack</a>
+        {% endif %}
+    </div>
+    {% endif %}
+</div>
+{% endwith %}

@@ -85,6 +85,7 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
+      GITHUB_TOKEN: ${{ secrets.GH_ROUNDUP_TOKEN }}
       VPS_HOST: ${{ vars.VPS_HOST }}
       VPS_USER: ${{ vars.VPS_USER }}
       VPS_PORT: ${{ vars.VPS_PORT }}
@@ -161,6 +162,7 @@ jobs:
             ANTHROPIC_API_KEY=${{ env.ANTHROPIC_API_KEY }}
             OPENAI_API_KEY=${{ env.OPENAI_API_KEY }}
             JEV_API_KEY=${{ env.JEV_API_KEY }}
+            GITHUB_TOKEN=${{ env.GITHUB_TOKEN }}
             ENVEOF
             chmod 600 .env
 
