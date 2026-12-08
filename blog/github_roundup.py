@@ -875,14 +875,31 @@ def ensure_github_series():
     return series
 
 
-def format_roundup_title(digest_date):
-    """Predictable edition title matching Morning Digest conventions."""
+def format_window_range(digest_date, since_days=7):
+    """Format an explicit human-readable coverage window ending on `digest_date`."""
     d = (
         digest_date
         if isinstance(digest_date, date) and not isinstance(digest_date, datetime)
         else date.fromisoformat(str(digest_date)[:10])
     )
-    return f"{GITHUB_SERIES_NAME} \u2014 {d.strftime('%B')} {d.day}, {d.year}"
+    days = max(1, int(since_days))
+    start = d - timedelta(days=days)
+    if start.year != d.year:
+        return (
+            f"{start.strftime('%b')} {start.day}, {start.year}"
+            f" \u2013 {d.strftime('%b')} {d.day}, {d.year}"
+        )
+    if start.month != d.month:
+        return (
+            f"{start.strftime('%b')} {start.day}"
+            f" \u2013 {d.strftime('%b')} {d.day}, {d.year}"
+        )
+    return f"{start.strftime('%b')} {start.day}\u2013{d.day}, {d.year}"
+
+
+def format_roundup_title(digest_date, since_days=7):
+    """Predictable edition title highlighting the exact last-week coverage window."""
+    return f"{GITHUB_SERIES_NAME} \u2014 {format_window_range(digest_date, since_days=since_days)}"
 
 
 def _parse_iso_dt(value):
@@ -1497,23 +1514,22 @@ def build_search_queries(ref_date, *, since_days=7, min_stars=50):
     stars = max(0, int(min_stars))
     start_str = (target_date - timedelta(days=days)).isoformat()
     end_str = target_date.isoformat()
-    extended_start = (target_date - timedelta(days=max(days * 4, 30))).isoformat()
 
     queries = [
         f"created:{start_str}..{end_str} stars:>={stars} archived:false fork:false",
         (
             f"llm OR agent OR mcp in:name,description,topics "
-            f"pushed:{start_str}..{end_str} created:{extended_start}..{end_str} "
+            f"created:{start_str}..{end_str} pushed:{start_str}..{end_str} "
             f"stars:>={stars} archived:false fork:false"
         ),
         (
             f"vllm OR inference OR quantization OR fine-tuning in:name,description,topics "
-            f"pushed:{start_str}..{end_str} created:{extended_start}..{end_str} "
+            f"created:{start_str}..{end_str} pushed:{start_str}..{end_str} "
             f"stars:>={stars} archived:false fork:false"
         ),
         (
             f"benchmark OR evaluation OR rag OR vector in:name,description,topics "
-            f"pushed:{start_str}..{end_str} created:{extended_start}..{end_str} "
+            f"created:{start_str}..{end_str} pushed:{start_str}..{end_str} "
             f"stars:>={stars} archived:false fork:false"
         ),
     ]
@@ -2996,7 +3012,7 @@ def select_repos_with_runner_ups(
     min_signal=0.60,
     jev_used=False,
     max_items=10,
-    max_per_owner=2,
+    max_per_owner=1,
     max_per_section=4,
     max_runner_ups=6,
     max_watchlist_slots=MAX_WATCHLIST_SLOTS,
@@ -3035,6 +3051,7 @@ def select_repos_with_runner_ups(
     section_counts = {}
     runner_owners = set()
     returning_count = 0
+    watchlist_picked = 0
 
     def _can_pick(r, *, enforce_section_cap=True):
         owner_key = r.owner.lower()
@@ -3042,22 +3059,25 @@ def select_repos_with_runner_ups(
             return False
         if enforce_section_cap and section_counts.get(r.section, 0) >= max_per_section:
             return False
+        if r.is_watchlist and watchlist_picked >= max_watchlist_slots:
+            return False
         if r.major_release_return and returning_count >= max_returning_releases:
             return False
         return True
 
     def _add(r):
-        nonlocal returning_count
+        nonlocal returning_count, watchlist_picked
         owner_key = r.owner.lower()
         selected.append(r)
         selected_keys.add(r.canonical_key)
         owner_counts[owner_key] = owner_counts.get(owner_key, 0) + 1
         section_counts[r.section] = section_counts.get(r.section, 0) + 1
+        if r.is_watchlist:
+            watchlist_picked += 1
         if r.major_release_return:
             returning_count += 1
 
     # Pass 0: reserve up to `max_watchlist_slots` slots for qualifying established-project releases
-    watchlist_picked = 0
     if max_items > 0 and max_watchlist_slots > 0:
         for r in eligible:
             if len(selected) >= max_items or watchlist_picked >= max_watchlist_slots:
@@ -3067,7 +3087,6 @@ def select_repos_with_runner_ups(
             if not _can_pick(r):
                 continue
             _add(r)
-            watchlist_picked += 1
 
     # Pass 1: reserve the highest-scoring repo in each distinct section not yet covered
     if max_items > 0:
@@ -3361,9 +3380,12 @@ def build_github_tickers(selected, *, total_scanned, ref_date, since_days=7):
         else "Multi"
     )
 
+    window_label = format_window_range(d, since_days=since_days)
+    short_window = window_label.split(",")[0]
     tickers = [
+        {"name": "Window", "value": short_window, "change": ""},
         {"name": "Scanned", "value": f"{total_scanned:,}", "change": ""},
-        {"name": "Breakouts", "value": str(breakout_count), "change": ""},
+        {"name": "New Repos", "value": str(breakout_count), "change": ""},
         {"name": "Releases", "value": str(release_count), "change": ""},
         {
             "name": "Evidence",
@@ -3372,7 +3394,7 @@ def build_github_tickers(selected, *, total_scanned, ref_date, since_days=7):
         },
         {"name": "Top Lang", "value": top_lang, "change": ""},
     ]
-    label = f"GitHub Pulse \u2014 {since_days}d ending {d.strftime('%b')} {d.day}"
+    label = f"Last {since_days} Days \u2014 {window_label}"
     return tickers, label
 
 
@@ -3446,10 +3468,14 @@ def _repo_kicker(repo):
     lang_label = _plain_text(repo.language, max_len=60) or "Multi-language"
     bits = [lang_label, f"{repo.stars:,} stars", f"{repo.star_velocity:,.1f}/day avg"]
     clean_tag = _plain_text(repo.latest_release_tag, max_len=80)
+    rel_date = _plain_text((repo.latest_release_published_at or "")[:10], max_len=20)
+    created_date = _plain_text((repo.created_at or "")[:10], max_len=20)
     if repo.is_watchlist and clean_tag:
-        bits.append(f"Release {clean_tag}")
+        bits.append(f"Release {clean_tag}" + (f" ({rel_date})" if rel_date else ""))
     elif clean_tag:
-        bits.append(clean_tag)
+        bits.append(f"{clean_tag}" + (f" ({rel_date})" if rel_date else ""))
+    elif created_date:
+        bits.append(f"Launched {created_date}")
     return " \u00b7 ".join(bits)
 
 
@@ -3876,7 +3902,12 @@ def _build_top_stories(ordered):
     return top_stories
 
 
-def _build_github_synthesis_messages(selected, digest_date, *, backdated_note=""):
+def _build_github_synthesis_messages(
+    selected, digest_date, *, since_days=7, backdated_note=""
+):
+    d = _parse_ref_date(digest_date)
+    window_start_str = (d - timedelta(days=max(1, int(since_days)))).isoformat()
+    window_label = format_window_range(d, since_days=since_days)
     grouped = {}
     for r in selected:
         grouped.setdefault(r.section, []).append(r)
@@ -3984,13 +4015,19 @@ def _build_github_synthesis_messages(selected, digest_date, *, backdated_note=""
         "1-sentence `why_it_matters`, empty `deep_dive`, empty `pull_quote`.\n"
         "- `pull_quote`: ONLY include a short verbatim substring (<= 22 words) copied exactly "
         "from that repo's README or release notes; otherwise set both fields to ''.\n"
-        "- `title`: <= 92 chars. `lede`: 2-3 crisp sentences with concrete numbers. "
+        "- `title`: <= 92 chars, explicitly reflecting what launched or shipped in the last "
+        f"{since_days} days ({window_label}). `lede`: 2-3 crisp sentences anchored to the "
+        f"{window_label} window with concrete numbers. "
         "`tags`: 4-6 lowercase tags including 'github' and 'open-source'. "
         "`top_stories`: up to 3 jump cards with exact matching `full_name` titles. "
-        "`through_line`: 3-4 sentences synthesizing the week's engineering patterns."
+        "`through_line`: 3-4 sentences synthesizing the past week's engineering patterns."
     )
     user_payload = {
         "edition_date": str(digest_date),
+        "window_days": max(1, int(since_days)),
+        "window_start": window_start_str,
+        "window_end": d.isoformat(),
+        "window_label": window_label,
         "backdated_note": backdated_note,
         "dossier": dossier_sections,
     }
@@ -4242,6 +4279,7 @@ def synthesize_github_with_openai(
     selected,
     digest_date,
     *,
+    since_days=7,
     api_key=None,
     model=None,
     timeout=120,
@@ -4261,7 +4299,10 @@ def synthesize_github_with_openai(
     body = {
         "model": chosen_model,
         "messages": _build_github_synthesis_messages(
-            selected, digest_date, backdated_note=backdated_note
+            selected,
+            digest_date,
+            since_days=since_days,
+            backdated_note=backdated_note,
         ),
         "response_format": {
             "type": "json_schema",
@@ -4653,6 +4694,7 @@ def run_github_roundup_pipeline(
             synthesized = synthesize_github_with_openai(
                 selected,
                 date_str,
+                since_days=since_days,
                 api_key=openai_key,
                 model=chosen_model,
                 backdated_note=backdated_note,
@@ -4806,7 +4848,7 @@ def run_github_roundup_pipeline(
         return summary
 
     series_obj = ensure_github_series()
-    edition_title = format_roundup_title(ref_date)
+    edition_title = format_roundup_title(ref_date, since_days=since_days)
     digest, created = submit_digest(
         series=series_obj,
         title=edition_title,

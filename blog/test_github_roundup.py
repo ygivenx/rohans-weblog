@@ -268,6 +268,7 @@ class DiscoveryAndWatchlistTests(TestCase):
                 MAX_GITHUB_BOOLEAN_OPERATORS,
                 f"Query exceeded GitHub Boolean operator limit: {q}",
             )
+            self.assertIn("created:2026-11-29..2026-12-06", q)
             self.assertIn("..2026-12-06", q)
             self.assertIn("archived:false", q)
             self.assertIn("fork:false", q)
@@ -1572,10 +1573,53 @@ class GroundingSynthesisJevAndDossierTests(TestCase):
         ticker_names = [t["name"] for t in tickers]
         self.assertEqual(
             ticker_names,
-            ["Scanned", "Breakouts", "Releases", "Evidence", "Top Lang"],
+            ["Window", "Scanned", "New Repos", "Releases", "Evidence", "Top Lang"],
         )
         self.assertNotIn("Total Stars", ticker_names)
-        self.assertIn("GitHub Pulse", label)
+        self.assertIn("Last 7 Days", label)
+        self.assertIn("Nov 29", label)
+        self.assertIn("Dec 6, 2026", label)
+
+    def test_watchlist_hard_cap_keeps_majority_last_7_days_new_repos(self):
+        from .github_roundup import format_roundup_title
+
+        self.assertEqual(
+            format_roundup_title(date(2026, 12, 8), since_days=7),
+            "GitHub Weekly Roundup \u2014 Dec 1\u20138, 2026",
+        )
+        self.assertEqual(
+            format_roundup_title(date(2026, 12, 6), since_days=7),
+            "GitHub Weekly Roundup \u2014 Nov 29 \u2013 Dec 6, 2026",
+        )
+        cands = []
+        # 5 high-scoring established watchlist releases spread across sections
+        for i in range(5):
+            r = _sample_candidates(2026, 12, 8)[i % 3]
+            r.full_name = f"bigorg{i}/engine-{i}"
+            r.owner = f"bigorg{i}"
+            r.name = f"engine-{i}"
+            r.html_url = f"https://github.com/bigorg{i}/engine-{i}"
+            r.is_watchlist = True
+            r.stars = 50000
+            cands.append(r)
+        # 6 brand-new 7-day breakout repos across all 4 sections
+        for i in range(6):
+            r = _sample_candidates(2026, 12, 8)[i % 4]
+            r.full_name = f"builder{i}/fresh-ai-{i}"
+            r.owner = f"builder{i}"
+            r.name = f"fresh-ai-{i}"
+            r.html_url = f"https://github.com/builder{i}/fresh-ai-{i}"
+            r.is_watchlist = False
+            r.stars = 250 + i * 20
+            cands.append(r)
+        score_repository_signals(cands, ref_date=date(2026, 12, 8), since_days=7)
+        selected, _ = select_repos_with_runner_ups(
+            cands, jev_used=False, max_items=9, max_watchlist_slots=3
+        )
+        watchlist_selected = [r for r in selected if r.is_watchlist]
+        new_selected = [r for r in selected if not r.is_watchlist]
+        self.assertLessEqual(len(watchlist_selected), 3)
+        self.assertEqual(len(new_selected), 6)
 
 
 class HackerStackCorroborationTests(TestCase):
