@@ -2,6 +2,7 @@ from django.contrib import admin, messages
 from django import forms
 from django.http import HttpResponse
 from martor.widgets import AdminMartorWidget
+from publishing.revisions import MEDICAL
 from .briefings import (
     extract_briefing_metadata,
     sanitize_briefing_html,
@@ -335,6 +336,12 @@ class SeriesAdmin(admin.ModelAdmin):
     list_display = ["name", "slug", "auto_publish", "is_active"]
     prepopulated_fields = {"slug": ("name",)}
 
+    def get_readonly_fields(self, request, obj=None):
+        return ("slug", "auto_publish") if obj and obj.slug == MEDICAL else ()
+
+    def get_prepopulated_fields(self, request, obj=None):
+        return {} if obj and obj.slug == MEDICAL else self.prepopulated_fields
+
 
 @admin.register(AgentToken)
 class AgentTokenAdmin(admin.ModelAdmin):
@@ -360,6 +367,11 @@ class AgentTokenAdmin(admin.ModelAdmin):
 
 @admin.action(description="Publish selected digests")
 def publish_selected(modeladmin, request, queryset):
+    if queryset.filter(series__slug=MEDICAL).exists():
+        modeladmin.message_user(
+            request, "Approve Medical Weekly in Digest revisions.", messages.ERROR
+        )
+        return
     for digest in queryset:
         publish_digest(digest)
     modeladmin.message_user(request, f"Published {queryset.count()} digest(s).")
@@ -382,6 +394,17 @@ class DigestAdmin(admin.ModelAdmin):
     filter_horizontal = ["tags"]
     date_hierarchy = "digest_date"
     actions = [publish_selected, unpublish_selected]
+
+    def has_change_permission(self, request, obj=None):
+        if obj and obj.series.slug == MEDICAL:
+            return False
+        return super().has_change_permission(request, obj)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "series":
+            kwargs["queryset"] = Series.objects.exclude(slug=MEDICAL)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
     readonly_fields = [
         "source",
         "agent",

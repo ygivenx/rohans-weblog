@@ -424,6 +424,32 @@ class Digest(models.Model):
         )
 
 
+class GitHubMention(models.Model):
+    """Searchable projection of a featured repository in one published edition."""
+
+    digest = models.ForeignKey(
+        Digest, on_delete=models.CASCADE, related_name="github_mentions"
+    )
+    repository = models.CharField(max_length=160, db_index=True)
+    topic = models.CharField(max_length=40, db_index=True)
+    role = models.CharField(max_length=80, blank=True)
+    anchor = models.CharField(max_length=255, blank=True)
+    summary = models.TextField(blank=True)
+    release_tag = models.CharField(max_length=100, blank=True)
+    event_id = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["digest", "repository"], name="one_github_mention_per_edition"
+            )
+        ]
+
+    def get_absolute_url(self):
+        url = self.digest.get_absolute_url()
+        return f"{url}#{self.anchor}" if self.anchor else url
+
+
 class Subscriber(models.Model):
     """Email subscriber captured from Digests, Briefings, or HackerStack Weekly."""
 

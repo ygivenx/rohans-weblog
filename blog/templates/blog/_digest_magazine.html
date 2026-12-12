@@ -19,7 +19,7 @@
         <p class="dg-standfirst">{{ payload.lede }}</p>
         {% endif %}
 
-        {% if digest.tags.all %}
+        {% if not revision and digest.tags.all %}
         <div class="dg-tags">
             {% for tag in digest.tags.all %}
                 {% if tag.slug != digest.series.slug %}
@@ -29,6 +29,10 @@
         </div>
         {% endif %}
     </div>
+
+    {% if digest.series.slug == 'github-weekly' and not revision %}
+        {% include 'blog/_github_nav.html' %}
+    {% endif %}
 
     <!-- ================= Market Snapshot ================= -->
     {% if payload.tickers %}
@@ -87,7 +91,7 @@
                     <span>{{ section.heading }}</span>
                     {% if item.kicker %}
                         <span class="dg-dot" aria-hidden="true">&middot;</span>
-                        <span>{{ item.kicker }}</span>
+                        {% if item.topic_url %}<a href="{{ item.topic_url }}">{{ item.kicker }}</a>{% else %}<span>{{ item.kicker }}</span>{% endif %}
                     {% endif %}
                     {% if item.depth == 'brief' %}
                         <span class="dg-dot" aria-hidden="true">&middot;</span>
@@ -103,8 +107,8 @@
                     {% endif %}
                 </h3>
 
-                {% if digest.series.slug == 'github-weekly' and item.repo_meta %}
-                    {% include 'blog/_digest_github_repo_card.html' %}
+                {% if item.repo_meta.why_now %}
+                <p class="gh-dated"><strong>Why this week</strong> {{ item.repo_meta.why_now }}</p>
                 {% endif %}
 
                 {% if item.dek %}
@@ -116,6 +120,19 @@
                     <p>{{ para }}</p>
                     {% endfor %}
                 </div>
+
+                {% if digest.series.slug == 'github-weekly' and item.repo_meta %}
+                    {% include 'blog/_digest_github_repo_card.html' %}
+                {% endif %}
+
+                {% if item.project_url %}
+                <nav class="gh-context" aria-label="Coverage of {{ item.title }}">
+                    <a href="{{ item.project_url }}">Project history →</a>
+                    {% if item.previous_mention %}
+                    <a href="{{ item.previous_mention.get_absolute_url }}">Previously covered {{ item.previous_mention.digest.digest_date|date:"M j, Y" }}</a>
+                    {% endif %}
+                </nav>
+                {% endif %}
 
                 {% if item.pull_quote and item.pull_quote.text %}
                 <blockquote class="dg-pullquote">
@@ -170,6 +187,10 @@
                         {% endif %}
                     {% endfor %}
                 </div>
+                {% endif %}
+
+                {% if item.explainer %}
+                    {% include 'blog/_visual_explainer.html' with visual=item.explainer only %}
                 {% endif %}
 
                 {% if item.deep_paragraphs %}

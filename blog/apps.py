@@ -9,14 +9,20 @@ class BlogConfig(AppConfig):
         from django.db.models.signals import m2m_changed, post_delete, post_save
 
         from .context_processors import invalidate_all_tags_cache
+        from .github_index import sync_mentions
         from .models import (
             BlogPost,
+            Digest,
             DailyBriefing,
             FeedItem,
             ProductUpdate,
             Sponsor,
             TIL,
             Tag,
+        )
+
+        post_save.connect(
+            sync_mentions, sender=Digest, dispatch_uid="blog_github_mentions"
         )
 
         for model in (Tag, BlogPost, TIL, FeedItem, DailyBriefing):

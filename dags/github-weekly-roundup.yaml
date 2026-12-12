@@ -1,4 +1,4 @@
-description: Discover breakout GitHub AI repos and established-project releases, triage with Jev, and submit the weekly GitHub Weekly Roundup digest (published or draft per Series.auto_publish policy).
+description: Discover overlooked projects and significant weekly changes across open source, triage with Jev, and submit the weekly GitHub Weekly Roundup digest (published or draft per Series.auto_publish policy).
 schedule: "0 8 * * 4"
 catchup_window: "6h"
 overlap_policy: skip
@@ -36,7 +36,7 @@ secrets:
 params:
   - DAYS: "7"
   - MAX_ITEMS: "10"
-  - MIN_STARS: "50"
+  - MIN_STARS: "0"
   - DATE: ""
   - EXTRA_ARGS: ""
 steps:

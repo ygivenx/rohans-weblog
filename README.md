@@ -96,6 +96,11 @@ rohans-weblog/
 
 ## Management Commands
 
+### Digest research and editorial review
+
+See the [research and publishing guide](research/README.md) for run history,
+draft revisions, visual explainers and the manual Medical Weekly workflow.
+
 ### Import Posts
 ```bash
 uv run python manage.py import_posts

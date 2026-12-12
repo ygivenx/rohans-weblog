@@ -27,4 +27,4 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["rohans_weblog*", "blog*", "hackerstack*"]
+include = ["rohans_weblog*", "blog*", "hackerstack*", "research*", "publishing*"]

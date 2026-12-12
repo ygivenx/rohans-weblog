@@ -5,6 +5,7 @@
 {% block content %}
 <h2>{{ series.name }}</h2>
 {% if series.description %}<p class="page-intro">{{ series.description }}</p>{% endif %}
+{% if series.slug == 'github-weekly' %}{% include 'blog/_github_nav.html' %}{% endif %}
 
 {% if page_obj %}
 <ul class="post-list">

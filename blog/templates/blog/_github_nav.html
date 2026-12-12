@@ -1,0 +1,5 @@
+<nav class="gh-nav" aria-label="GitHub Weekly archive">
+    <a href="{% url 'blog:digest_series' 'github-weekly' %}" {% if request.resolver_match.url_name == 'digest_series' %}aria-current="page"{% endif %}>Editions</a>
+    <a href="{% url 'blog:github_projects' %}" {% if mode == 'projects' or mode == 'project' %}aria-current="page"{% endif %}>Projects</a>
+    <a href="{% url 'blog:github_topics' %}" {% if mode == 'topics' or mode == 'topic' %}aria-current="page"{% endif %}>Topics</a>
+</nav>

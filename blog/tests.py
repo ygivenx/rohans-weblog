@@ -751,6 +751,12 @@ class MonetizationTests(TestCase):
             result = run_morning_digest_pipeline(since_days=1, digest_date=today_iso)
 
         self.assertEqual(result["status"], "submitted")
+        from research.models import ResearchRun
+
+        run = ResearchRun.objects.get(pk=result["run_id"])
+        self.assertEqual(run.revision.pk, result["revision_id"])
+        self.assertEqual(run.findings.filter(selected=True).count(), 1)
+        self.assertNotIn("body", run.findings.first().evidence)
         self.assertEqual(result["sync"]["created"], 3)
         self.assertEqual(result["candidates"], 2)  # m1 + m2 merged into 1
         self.assertEqual(result["selected"], 1)  # promo filtered out by Jev

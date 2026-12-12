@@ -1,0 +1,49 @@
+{% extends 'blog/base.html' %}
+{% block title %}{{ heading }} — GitHub Weekly{% endblock %}
+{% block content %}
+<header class="gh-heading">
+    <p class="post-date"><a href="{{ series.get_absolute_url }}">GitHub Weekly</a></p>
+    <h1>{{ heading }}</h1>
+    {% if repository_url %}<a href="{{ repository_url }}" rel="noopener">View on GitHub ↗</a>{% endif %}
+</header>
+{% include 'blog/_github_nav.html' %}
+{% if mode == 'projects' %}
+<form class="search-form" method="get" role="search">
+    <input type="search" class="ui-input" aria-label="Find a project" placeholder="Owner or repository" name="q" value="{{ query }}">
+    <button type="submit" class="ui-btn ui-btn-primary">Search</button>
+</form>
+{% endif %}
+{% if mode == 'projects' or mode == 'topics' %}
+<ul class="gh-directory">
+    {% for entry in page_obj %}
+    <li>
+        <a href="{{ entry.url }}">{{ entry.label }}</a>
+        <span>{{ entry.total }} {% if mode == 'topics' %}project{{ entry.total|pluralize }}{% else %}appearance{{ entry.total|pluralize }}{% endif %} · {{ entry.latest|date:"M j, Y" }}</span>
+    </li>
+    {% empty %}<li>No matching projects.</li>{% endfor %}
+</ul>
+{% else %}
+<ol class="gh-timeline">
+    {% for entry in page_obj %}
+    <li>
+        <div class="post-date"><time datetime="{{ entry.digest.digest_date|date:'Y-m-d' }}">{{ entry.digest.digest_date|date:"M j, Y" }}</time>{% if entry.role %} · {{ entry.role }}{% endif %}</div>
+        <h2 class="post-title"><a href="{{ entry.get_absolute_url }}">{% if mode == 'topic' %}{{ entry.repository }}{% else %}{{ entry.digest.title }}{% endif %}</a></h2>
+        {% if entry.summary %}<p>{{ entry.summary|truncatewords:50 }}</p>{% endif %}
+        <div class="gh-context">
+            {% if entry.release_tag %}<span>{{ entry.release_tag }}</span>{% endif %}
+            {% if mode == 'topic' %}<a href="{{ entry.project_url }}">Project history →</a>
+            {% else %}<a href="{% url 'blog:github_topic' entry.topic %}">{{ entry.topic_name }}</a>{% endif %}
+            <a href="{{ entry.get_absolute_url }}">Read the story →</a>
+        </div>
+    </li>
+    {% endfor %}
+</ol>
+{% endif %}
+{% if page_obj.has_other_pages %}
+<nav class="pagination" aria-label="Archive pagination">
+    {% if page_obj.has_previous %}<a href="?q={{ query|urlencode }}&amp;page={{ page_obj.previous_page_number }}">Previous</a>{% endif %}
+    <span class="current">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+    {% if page_obj.has_next %}<a href="?q={{ query|urlencode }}&amp;page={{ page_obj.next_page_number }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

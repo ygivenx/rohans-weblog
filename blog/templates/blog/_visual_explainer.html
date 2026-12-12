@@ -1,0 +1,31 @@
+{% load l10n %}
+<details class="dg-deeper dg-visual">
+    <summary><span class="dg-plus" aria-hidden="true">+</span> Explain visually</summary>
+    <figure>
+        <figcaption>{{ visual.title }}</figcaption>
+        {% if visual.kind == "comparison" %}
+            {% for row in visual.rows %}
+            <label>
+                <span>{{ row.label }} · {{ row.value }} {{ visual.unit }}</span>
+                <meter min="0" max="{{ visual.maximum|unlocalize }}" value="{{ row.value|unlocalize }}"></meter>
+            </label>
+            {% endfor %}
+        {% elif visual.kind == "population" %}
+            <label>
+                <span>{{ visual.count }} of {{ visual.total }} · {{ visual.label }}</span>
+                <meter min="0" max="{{ visual.total|unlocalize }}" value="{{ visual.count|unlocalize }}"></meter>
+            </label>
+        {% else %}
+            <ol class="dg-visual-{{ visual.kind }}">
+                {% for row in visual.rows %}
+                <li>
+                    <details {% if forloop.first %}open{% endif %}>
+                        <summary>{{ row.label }}</summary>
+                        <p>{{ row.detail }}</p>
+                    </details>
+                </li>
+                {% endfor %}
+            </ol>
+        {% endif %}
+    </figure>
+</details>

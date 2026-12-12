@@ -14,7 +14,7 @@ from blog.github_roundup import (
 
 class Command(BaseCommand):
     help = (
-        "Discover breakout GitHub repositories and established AI releases, enforce "
+        "Discover weekly open-source changes and overlooked projects, enforce "
         "substance/relevance eligibility, optionally triage with Jev, and synthesize "
         "the weekly GitHub Weekly Roundup digest."
     )
@@ -35,8 +35,8 @@ class Command(BaseCommand):
         parser.add_argument(
             "--min-stars",
             type=int,
-            default=50,
-            help="Minimum GitHub stars threshold for search discovery (>= 0, default: 50).",
+            default=0,
+            help="Minimum GitHub stars threshold for search discovery (>= 0, default: 0).",
         )
         parser.add_argument(
             "--min-signal",

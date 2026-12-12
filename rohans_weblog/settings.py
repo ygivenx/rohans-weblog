@@ -84,6 +84,8 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "martor",
     "blog",
+    "research",
+    "publishing",
     "hackerstack",
 ]
 

@@ -1,11 +1,35 @@
 from django.urls import path
-from . import views
+from . import github_archive, views
 
 app_name = "blog"
 
 urlpatterns = [
     path("", views.feed_list, name="index"),
     path("digests/", views.digest_index, name="digest_index"),
+    path(
+        "digests/github-weekly/projects/",
+        github_archive.archive,
+        {"mode": "projects"},
+        name="github_projects",
+    ),
+    path(
+        "digests/github-weekly/projects/<str:owner>/<str:project>/",
+        github_archive.archive,
+        {"mode": "project"},
+        name="github_project",
+    ),
+    path(
+        "digests/github-weekly/topics/",
+        github_archive.archive,
+        {"mode": "topics"},
+        name="github_topics",
+    ),
+    path(
+        "digests/github-weekly/topics/<slug:topic>/",
+        github_archive.archive,
+        {"mode": "topic"},
+        name="github_topic",
+    ),
     path("digests/<slug:series_slug>/", views.digest_series, name="digest_series"),
     path(
         "digests/<slug:series_slug>/<slug:slug>/",

@@ -1466,3 +1466,45 @@
     .mt-24 { margin-top: 24px; }
     .mt-30 { margin-top: 30px; }
 }
+
+/* GitHub Weekly project and topic archives */
+.gh-nav, .gh-context, .gh-directory li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .5rem 1.25rem;
+    font: .91rem/1.5 var(--font-sans);
+}
+.gh-nav { border-bottom: 1px solid var(--border); margin: 1rem 0 1.5rem; }
+.gh-nav a { padding: .65rem 0; text-decoration: none; }
+.gh-nav a[aria-current], .gh-nav a:hover { box-shadow: inset 0 -2px var(--accent-warm); }
+.gh-heading h1, .gh-directory a, .gh-timeline h2 { overflow-wrap: anywhere; }
+.gh-heading h1 { margin: 0 0 .5rem; }
+.gh-directory, .gh-timeline { padding: 0; list-style: none; }
+.gh-directory li {
+    justify-content: space-between;
+    padding: 1rem 0;
+    border-bottom: 1px solid var(--border-soft);
+}
+.gh-directory a { font-weight: 600; font-size: 1rem; }
+.gh-directory span, .gh-context { color: var(--muted-foreground); }
+.gh-context { margin: 1rem 0; font-size: .85rem; }
+.gh-timeline li {
+    position: relative;
+    padding: 0 0 1.5rem 1.5rem;
+    margin-left: .35rem;
+    border-left: 1px solid var(--border);
+}
+.gh-timeline li::before {
+    content: "";
+    position: absolute;
+    left: -.3rem;
+    top: .4rem;
+    width: .55rem;
+    height: .55rem;
+    border-radius: 50%;
+    background: var(--accent-warm);
+}
+.gh-timeline p { max-width: 65ch; }
+.gh-dated { font: .9rem/1.6 var(--font-sans); color: var(--muted-foreground); }
+.gh-dated strong { color: var(--sec-accent); margin-right: .5rem; }

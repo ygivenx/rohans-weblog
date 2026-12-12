@@ -24,6 +24,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
 
 from .art_gallery import get_featured_artwork
+from .github_archive import link_stories
 from .intake import (
     DEFAULT_SERIES_SLUG,
     INTAKE_JSON_SCHEMA,
@@ -623,6 +624,8 @@ def intake_api(request):
             "ok": True,
             "id": digest.pk,
             "created": created,
+            "revision_id": digest.submitted_revision.pk,
+            "revision_state": digest.submitted_revision.state,
             "status": digest.status,
             "series": digest.series.slug,
             "external_id": digest.external_id,
@@ -692,6 +695,8 @@ def digest_detail(request, series_slug, slug):
         if isinstance(digest.payload_json, dict) and digest.payload_json.get("sections")
         else None
     )
+    if payload and series_slug == "github-weekly":
+        link_stories(digest, payload)
     artwork = (
         get_featured_artwork(digest.digest_date)
         if digest.series.slug == DEFAULT_SERIES_SLUG

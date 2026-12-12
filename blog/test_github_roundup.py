@@ -268,7 +268,7 @@ class DiscoveryAndWatchlistTests(TestCase):
                 MAX_GITHUB_BOOLEAN_OPERATORS,
                 f"Query exceeded GitHub Boolean operator limit: {q}",
             )
-            self.assertIn("created:2026-11-29..2026-12-06", q)
+            self.assertRegex(q, r"(created|pushed):2026-11-29\.\.2026-12-06")
             self.assertIn("..2026-12-06", q)
             self.assertIn("archived:false", q)
             self.assertIn("fork:false", q)
@@ -277,8 +277,9 @@ class DiscoveryAndWatchlistTests(TestCase):
                 "topic:" in q and " OR " in q,
                 f"Query must not combine `topic:` with `OR`: {q}",
             )
-        # AI cohort queries use GitHub-supported free-text OR with in:name,description,topics
-        for q in queries[1:]:
+        self.assertTrue(any("pushed:" in q and "created:" not in q for q in queries))
+        self.assertTrue(any("stars:50..99" in q for q in queries))
+        for q in (q for q in queries if " OR " in q):
             self.assertIn("in:name,description,topics", q)
             self.assertIn(" OR ", q)
 
@@ -706,7 +707,7 @@ class EnrichmentAndBudgetTests(TestCase):
 
 
 class SubstanceRankingAndMemoryTests(TestCase):
-    def test_awesome_prompt_course_and_non_ai_excluded_with_or_without_jev(self):
+    def test_awesome_prompt_course_and_unrelated_excluded_with_or_without_jev(self):
         awesome = RepoCandidate(
             full_name="lists/awesome-agents",
             owner="lists",
@@ -808,7 +809,7 @@ class SubstanceRankingAndMemoryTests(TestCase):
         self.assertEqual(awesome.exclusion_reason, "curated_list")
         self.assertEqual(prompts.exclusion_reason, "prompt_collection")
         self.assertEqual(course.exclusion_reason, "course_only")
-        self.assertEqual(unrelated.exclusion_reason, "not_ai_relevant")
+        self.assertEqual(unrelated.exclusion_reason, "no_engineering_signal")
         self.assertEqual(research.exclusion_reason, "")
         self.assertEqual(research.substance_kind, "research")
         self.assertEqual(model_repo.exclusion_reason, "")
@@ -860,6 +861,7 @@ class SubstanceRankingAndMemoryTests(TestCase):
         Digest.objects.create(
             series=series,
             external_id="2026-11-26",
+            status=Digest.STATUS_PUBLISHED,
             title="GitHub Weekly Roundup — November 26, 2026",
             digest_date=date(2026, 11, 26),
             body_md="- [acme/repeat-patch](https://github.com/acme/repeat-patch)",
@@ -888,6 +890,7 @@ class SubstanceRankingAndMemoryTests(TestCase):
         Digest.objects.create(
             series=series,
             external_id="2026-12-20",
+            status=Digest.STATUS_PUBLISHED,
             title="GitHub Weekly Roundup — December 20, 2026",
             digest_date=date(2026, 12, 20),
             body_md="- [acme/in-future-edition](https://github.com/acme/in-future-edition)",
@@ -1023,6 +1026,7 @@ class SubstanceRankingAndMemoryTests(TestCase):
         Digest.objects.create(
             series=series,
             external_id="2026-11-29",
+            status=Digest.STATUS_PUBLISHED,
             title="Prior Edition",
             digest_date=date(2026, 11, 29),
             payload_json={
@@ -1079,7 +1083,7 @@ class SubstanceRankingAndMemoryTests(TestCase):
 
     def test_memory_scan_ignores_runner_ups_from_also_in_inbox(self):
         series = ensure_github_series()
-        submit_digest(
+        prior, _ = submit_digest(
             series=series,
             title="GitHub Weekly Roundup — November 29, 2026",
             digest_date=date(2026, 11, 29),
@@ -1113,6 +1117,7 @@ class SubstanceRankingAndMemoryTests(TestCase):
             },
         )
 
+        publish_digest(prior)
         c_featured = RepoCandidate(
             full_name="acme/featured-last-week",
             owner="acme",
@@ -1346,10 +1351,11 @@ class GroundingSynthesisJevAndDossierTests(TestCase):
             "reproducible checkpoints and sandboxing",
         )
         self.assertEqual(by_key["fastml/tiny-vllm"]["pull_quote"]["text"], "")
-        # Chart attached deterministically by Python with honest title
+        # Dating and section assignment are independent of generated prose.
         lead = next(it for it in items if it["is_lead"])
-        self.assertEqual(lead["chart"]["title"], "Average Stars/Day Since Creation")
-        self.assertNotIn("This Week", lead["chart"]["title"])
+        self.assertEqual(result["sections"][0]["heading"], "The Big Shift")
+        self.assertEqual(lead["repo_meta"]["weekly_date"], "2026-12-05")
+        self.assertNotIn("chart", lead)
         # Repo meta attached deterministically
         self.assertEqual(
             by_key["acme/agent-orchestrator"]["repo_meta"]["license_spdx"], "MIT"
@@ -1561,10 +1567,8 @@ class GroundingSynthesisJevAndDossierTests(TestCase):
             if item.get("is_lead")
         ]
         self.assertEqual(len(lead_items), 1)
-        self.assertEqual(
-            lead_items[0]["chart"]["title"], "Average Stars/Day Since Creation"
-        )
-        self.assertNotIn("This Week", lead_items[0]["chart"]["title"])
+        self.assertIn("2026-12-05", lead_items[0]["repo_meta"]["why_now"])
+        self.assertNotIn("average stars/day", serialized)
         self.assertIn("repo_meta", lead_items[0])
 
         tickers, label = build_github_tickers(
@@ -1573,7 +1577,15 @@ class GroundingSynthesisJevAndDossierTests(TestCase):
         ticker_names = [t["name"] for t in tickers]
         self.assertEqual(
             ticker_names,
-            ["Window", "Scanned", "New Repos", "Releases", "Evidence", "Top Lang"],
+            [
+                "Window",
+                "Scanned",
+                "New Repos",
+                "Releases",
+                "Hidden Gems",
+                "Evidence",
+                "Top Lang",
+            ],
         )
         self.assertNotIn("Total Stars", ticker_names)
         self.assertIn("Last 7 Days", label)
@@ -1764,6 +1776,13 @@ class PipelineTemplateAndCommandTests(TestCase):
                 use_llm=True,
             )
 
+        from research.models import ResearchRun
+
+        run = ResearchRun.objects.get(pk=res1["run_id"])
+        self.assertEqual(run.revision.pk, res1["revision_id"])
+        self.assertEqual(run.findings.filter(selected=True).count(), res1["selected"])
+        self.assertIn("event_timestamp", run.findings.first().evidence)
+        self.assertNotIn("token", run.options)
         self.assertEqual(res1["status"], "submitted")
         self.assertEqual(res1["llm_used"], False)
         self.assertTrue(res1["fallback_mode"])
@@ -1844,6 +1863,7 @@ class PipelineTemplateAndCommandTests(TestCase):
         Digest.objects.create(
             series=series,
             external_id="2026-12-01",
+            status=Digest.STATUS_PUBLISHED,
             title="Prior Edition",
             digest_date=date(2026, 12, 1),
             body_md="- [org/repo-0](https://github.com/org/repo-0)",
@@ -1997,9 +2017,10 @@ class PipelineTemplateAndCommandTests(TestCase):
         self.assertContains(gh_resp, "Adopt / skip")
         self.assertContains(gh_resp, "Quick try (from README)")
         self.assertContains(gh_resp, "uv tool install agent-orchestrator")
-        self.assertContains(gh_resp, "Average Stars/Day Since Creation")
-        self.assertContains(gh_resp, "Also on the radar")
-        self.assertContains(gh_resp, "Also trending on GitHub")
+        self.assertNotContains(gh_resp, "Average Stars/Day Since Creation")
+        self.assertContains(gh_resp, "The Big Shift")
+        self.assertContains(gh_resp, "Early signals")
+        self.assertContains(gh_resp, "On My Radar")
         self.assertContains(gh_resp, "Repo &nearr;")
         self.assertContains(gh_resp, "5 repos scanned")
         self.assertNotContains(gh_resp, "Also in this morning")

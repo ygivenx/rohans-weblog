@@ -1,7 +1,6 @@
 {% load outbound_links %}{% with rm=item.repo_meta %}
 <div class="dg-gh-card" aria-label="Repository decision card for {{ item.title }}">
     <div class="dg-gh-pills">
-        <span class="dg-gh-pill dg-gh-pill-stars">&#9733; {{ rm.stars }}</span>
         {% if rm.language %}
         <span class="dg-gh-pill dg-gh-pill-lang">{{ rm.language }}</span>
         {% endif %}
@@ -13,6 +12,7 @@
         {% elif rm.pushed_date %}
         <span class="dg-gh-pill dg-gh-pill-push">Pushed {{ rm.pushed_date }}</span>
         {% endif %}
+        <span class="dg-gh-pill">{{ rm.stars }} stars at review</span>
     </div>
 
     {% if rm.what_changed or rm.stack_fit or rm.adopt_when or rm.skip_caveat %}

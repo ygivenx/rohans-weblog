@@ -28,13 +28,18 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from django.conf import settings
-from django.db import transaction
-from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import slugify
 
 from .briefings import _unwrap_gmail_redirect
-from .models import AgentToken, Digest, FeedItem, Series, Tag
+from .models import AgentToken
+from publishing.composition import submit_digest as submit_digest
+from publishing.revisions import publish_digest as publish_digest
+from publishing.distribution import (
+    mirror_digest_to_feed as mirror_digest_to_feed,
+    unpublish_digest as unpublish_digest,
+)
+from publishing.explainers import validate_spec
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +151,39 @@ INTAKE_JSON_SCHEMA = {
                                 "deep_dive": {
                                     "type": "string",
                                     "maxLength": 2500,
+                                },
+                                "explainer": {
+                                    "type": "object",
+                                    "required": ["kind", "title"],
+                                    "properties": {
+                                        "kind": {
+                                            "enum": [
+                                                "process",
+                                                "timeline",
+                                                "population",
+                                                "comparison",
+                                            ]
+                                        },
+                                        "title": {"type": "string", "maxLength": 160},
+                                        "rows": {
+                                            "type": "array",
+                                            "minItems": 2,
+                                            "maxItems": 8,
+                                            "items": {
+                                                "type": "object",
+                                                "required": ["label"],
+                                            },
+                                        },
+                                        "unit": {"type": "string", "maxLength": 40},
+                                        "label": {"type": "string", "maxLength": 140},
+                                        "count": {"type": "integer", "minimum": 0},
+                                        "total": {
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 10000,
+                                        },
+                                    },
+                                    "description": "Process and timeline rows use label and detail. Comparison rows use label and nonnegative value with a common unit. Population uses count, total and label.",
                                 },
                             },
                         },
@@ -586,6 +624,12 @@ _SECTION_THEME_MAP = {
     "inference & model systems": "science",
     "evals, retrieval & data": "finance",
     "ai engineering infrastructure": "self-help",
+    "the big shift": "ai",
+    "what shipped": "finance",
+    "hidden gems": "science",
+    "the rabbit hole": "self-help",
+    "from the archive": "politics",
+    "on my radar": "ai",
 }
 
 
@@ -794,6 +838,10 @@ def _normalize_repo_meta(raw_meta, field_prefix):
 
     return {
         "full_name": _clean_str("full_name", 160),
+        "topic": _clean_str("topic", 40),
+        "weekly_date": _clean_str("weekly_date", 10),
+        "weekly_event": _clean_str("weekly_event", 32),
+        "why_now": _clean_str("why_now", 180),
         "stars": _clean_int("stars"),
         "forks": _clean_int("forks"),
         "avg_stars_per_day": _clean_float("avg_stars_per_day"),
@@ -1013,6 +1061,11 @@ def normalize_structured_payload(
             }
             if repo_meta is not None:
                 entry["repo_meta"] = repo_meta
+            if item.get("explainer") is not None:
+                try:
+                    entry["explainer"] = validate_spec(item["explainer"])
+                except ValueError as exc:
+                    raise IntakeError(f"{prefix}.explainer: {exc}") from exc
             norm_items.append(entry)
             story_lookup[title.lower()] = entry
             all_items_flat.append(entry)
@@ -1357,196 +1410,6 @@ def _parse_date(value):
         return date.fromisoformat(str(value)[:10])
     except (TypeError, ValueError):
         raise IntakeError("'date' must be YYYY-MM-DD")
-
-
-# --- pipeline -------------------------------------------------------------
-
-
-@transaction.atomic
-def submit_digest(
-    *,
-    series=DEFAULT_SERIES_SLUG,
-    title,
-    digest_date,
-    body="",
-    items=None,
-    sections=None,
-    edition_headline="",
-    edition_number=None,
-    lede="",
-    tickers=None,
-    ticker_label="",
-    top_stories=None,
-    through_line="",
-    also_in_inbox=None,
-    also_eyebrow="",
-    also_heading="",
-    also_cta="",
-    meta=None,
-    external_id="",
-    tags=None,
-    source_url="",
-    source="api",
-    agent=None,
-    strict=False,
-):
-    """
-    Validate, clean and upsert a Digest. Returns (digest, created).
-
-    Resubmitting the same (series, external_id) updates the existing item and
-    never silently re-publishes something that was a draft.
-    """
-    if isinstance(series, str):
-        series_slug = series.strip() or DEFAULT_SERIES_SLUG
-        series_obj = Series.objects.filter(slug=series_slug, is_active=True).first()
-        if not series_obj:
-            raise IntakeError(f"unknown or inactive series '{series_slug}'")
-    else:
-        series_obj = series
-
-    title = (title or "").strip()
-    if not title:
-        raise IntakeError("'title' is required")
-    if len(title) > MAX_TITLE_CHARS:
-        raise IntakeError(f"'title' exceeds {MAX_TITLE_CHARS} characters")
-
-    parsed_date = _parse_date(digest_date)
-
-    structured_payload = {}
-    if sections is not None:
-        structured_payload = normalize_structured_payload(
-            sections,
-            edition_headline=edition_headline,
-            edition_number=edition_number,
-            lede=lede,
-            tickers=tickers,
-            ticker_label=ticker_label,
-            top_stories=top_stories,
-            through_line=through_line,
-            also_in_inbox=also_in_inbox,
-            also_eyebrow=also_eyebrow,
-            also_heading=also_heading,
-            also_cta=also_cta,
-            meta=meta,
-        )
-        body = structured_payload_to_markdown(structured_payload)
-    else:
-        if strict and body:
-            validate_markdown_body(body)
-        if items:
-            if not isinstance(items, list):
-                raise IntakeError("'items' must be a list")
-            body = (body + "\n\n" if body else "") + items_to_markdown(items)
-    if not (body or "").strip():
-        raise IntakeError("provide 'sections', 'body', or 'items'")
-    if len(body) > MAX_BODY_CHARS:
-        raise IntakeError(f"content exceeds {MAX_BODY_CHARS} characters")
-
-    if source_url and not re.match(r"^https?://", source_url, re.IGNORECASE):
-        raise IntakeError("'source_url' must be http(s)")
-
-    tag_list = [t.strip() for t in (tags or []) if str(t).strip()][:MAX_TAGS]
-    external_id = (external_id or parsed_date.isoformat())[:255]
-    body = clean_body(body)
-    title = clean_body(title)[:MAX_TITLE_CHARS]
-
-    digest = Digest.objects.filter(series=series_obj, external_id=external_id).first()
-    created = digest is None
-    if created:
-        digest = Digest(series=series_obj, external_id=external_id)
-    digest.title = title
-    digest.digest_date = parsed_date
-    digest.body_md = body
-    digest.payload_json = structured_payload
-    digest.source_url = source_url
-    digest.source = source
-    digest.agent = agent
-    digest.save()
-
-    resolved_tags = []
-    seen_tag_slugs = set()
-    for n in [series_obj.slug, *tag_list]:
-        clean_name = str(n).strip()[:50]
-        tag_slug = slugify(clean_name)[:50]
-        if not tag_slug or tag_slug in seen_tag_slugs:
-            continue
-        seen_tag_slugs.add(tag_slug)
-        tag_obj = (
-            Tag.objects.filter(slug=tag_slug).first()
-            or Tag.objects.filter(name__iexact=clean_name).first()
-        )
-        if tag_obj is None:
-            tag_obj, _ = Tag.objects.get_or_create(
-                slug=tag_slug, defaults={"name": clean_name}
-            )
-        resolved_tags.append(tag_obj)
-    digest.tags.set(resolved_tags)
-
-    if series_obj.auto_publish and (
-        created or digest.status == Digest.STATUS_PUBLISHED
-    ):
-        publish_digest(digest)
-    elif digest.status == Digest.STATUS_PUBLISHED:
-        mirror_digest_to_feed(digest)  # keep the feed card in sync with edits
-    return digest, created
-
-
-def _excerpt(md, limit=300):
-    text = re.sub(r"[#*_`>\[\]]|\(https?://[^)]*\)", "", md)
-    text = re.sub(r"\s+", " ", text).strip()
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-
-def mirror_digest_to_feed(digest):
-    """Create or update the Feed card for a published digest."""
-    if digest.status != Digest.STATUS_PUBLISHED:
-        return None
-    url = reverse(
-        "blog:digest_detail",
-        kwargs={"series_slug": digest.series.slug, "slug": digest.slug},
-    )
-    payload = digest.payload_json if isinstance(digest.payload_json, dict) else {}
-    headline = (payload.get("edition_headline") or "").strip()
-    lede = (payload.get("lede") or "").strip()
-    if headline and lede:
-        excerpt = f"**{headline}** — {lede}"
-    elif lede:
-        excerpt = lede
-    else:
-        excerpt = _excerpt(digest.body_md)
-    body = f"{excerpt}\n\n[Read the full digest →]({url})"
-    title = f"{digest.series.name}: {digest.title}"[:200]
-    item = digest.mirrored_feed_item
-    if item:
-        item.title, item.url, item.body, item.content_type = title, url, body, "link"
-        item.save()
-    else:
-        item = FeedItem.objects.create(
-            content_type="link", title=title, url=url, body=body
-        )
-        digest.mirrored_feed_item = item
-        digest.save(update_fields=["mirrored_feed_item", "updated_date"])
-    item.tags.set(digest.tags.all())
-    return item
-
-
-def publish_digest(digest):
-    """Mark a digest published and put a card on the Feed."""
-    if digest.status != Digest.STATUS_PUBLISHED or not digest.published_at:
-        digest.status = Digest.STATUS_PUBLISHED
-        digest.published_at = digest.published_at or timezone.now()
-        digest.save(update_fields=["status", "published_at", "updated_date"])
-    return mirror_digest_to_feed(digest)
-
-
-def unpublish_digest(digest):
-    """Return a digest to draft and remove its Feed card."""
-    item = digest.mirrored_feed_item
-    digest.status = Digest.STATUS_DRAFT
-    digest.mirrored_feed_item = None
-    digest.save(update_fields=["status", "mirrored_feed_item", "updated_date"])
-    if item:
-        item.delete()
 
 
 # --- Gmail adapter --------------------------------------------------------

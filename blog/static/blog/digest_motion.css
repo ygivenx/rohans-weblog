@@ -1281,3 +1281,48 @@
         padding: 9px 11px;
     }
 }
+
+/* Expandable, server-rendered figures with native keyboard controls. */
+.dg-visual figure {
+    margin: 0;
+    padding: 0 16px 16px;
+    overflow-wrap: anywhere;
+}
+.dg-visual figcaption {
+    font-family: var(--font-serif);
+    font-size: 1.15rem;
+    margin-bottom: 12px;
+}
+.dg-visual label, .dg-visual li {
+    font: 0.94rem/1.55 var(--font-sans);
+}
+.dg-visual label, .dg-visual meter {
+    display: block;
+    width: 100%;
+}
+.dg-visual meter { height: 1.2rem; margin-bottom: 10px; }
+.dg-visual ol { list-style: none; padding: 0; counter-reset: step; }
+.dg-visual li {
+    position: relative;
+    counter-increment: step;
+    padding-left: 2.5rem;
+}
+.dg-visual li::before {
+    content: counter(step, decimal-leading-zero);
+    position: absolute;
+    left: 0;
+    top: 0.7rem;
+    color: var(--sec-accent);
+    font: 0.9rem var(--font-mono);
+}
+.dg-visual li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: 0.55rem;
+    top: 2rem;
+    bottom: -0.45rem;
+    border-left: 1px solid var(--sec-accent);
+}
+.dg-visual .dg-visual-timeline li::before { content: "●"; left: 0.28rem; }
+.dg-visual li summary { cursor: pointer; padding: 10px 0; color: var(--sec-accent); }
+.dg-visual li p { margin: 0; padding-bottom: 12px; }
