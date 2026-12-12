@@ -15,11 +15,7 @@ from blog.briefings import (
 )
 from blog.models import DailyBriefing, FeedItem, ProductUpdate
 from blog.product_updates import sync_gumroad_products
-
-TEST_STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
-}
+from blog.testing import TEST_STORAGES
 
 
 def _github_sig(secret, body_bytes):

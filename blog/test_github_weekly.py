@@ -1,7 +1,7 @@
 from datetime import date
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from blog.github_roundup import (
@@ -14,6 +14,7 @@ from blog.github_roundup import (
 )
 from blog.intake import submit_digest, publish_digest, unpublish_digest
 from blog.models import Digest, GitHubMention, Series
+from blog.testing import TEST_STORAGES
 from research.github_editorial import SLOTS, order_for_enrichment
 
 
@@ -51,6 +52,7 @@ def release(repo, version="v2.0.0"):
     return repo
 
 
+@override_settings(STORAGES=TEST_STORAGES)
 class WeeklyEditorialTests(TestCase):
     def test_small_repo_can_lead_and_only_this_week_counts(self):
         old = candidate("old", stars=1000000)
@@ -183,6 +185,7 @@ class WeeklyEditorialTests(TestCase):
         self.assertFalse(GitHubMention.objects.exists())
 
 
+@override_settings(STORAGES=TEST_STORAGES)
 class WeeklyArchiveTests(TestCase):
     def setUp(self):
         self.series = Series.objects.create(slug="github-weekly", name="GitHub Weekly")

@@ -2,11 +2,12 @@ from datetime import date
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from blog.intake import IntakeError, publish_digest, submit_digest
 from blog.models import Digest, FeedItem, Series
+from blog.testing import TEST_STORAGES
 from research.models import ResearchRun, ResearchSource
 from research.pipelines.medical import collect_sources, stage_medical
 from .explainers import validate_spec
@@ -14,6 +15,7 @@ from .models import DigestRevision, VisualExplainer
 from .revisions import review
 
 
+@override_settings(STORAGES=TEST_STORAGES)
 class MedicalReviewTests(TestCase):
     def setUp(self):
         self.editor = get_user_model().objects.create_superuser(username="editor")
