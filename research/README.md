@@ -45,13 +45,33 @@ Browse editions at `/digests/github-trending/`, search projects at `/digests/git
 
 ## AI in Healthcare
 
-This series uses the existing `medical-weekly` review process. Start with a decision a care team or health system faces. Describe who did the work, the comparison, the measured outcome and what remains unknown. Pair it with a local measure, a responsible person and an action. Keep editorial proposals distinct from study results.
+This series uses the `medical-weekly` review process and covers **both** clinical research workflows (trial design, patient screening/recruitment, EDC/eSource, site operations, monitoring, pharmacovigilance, RWE, regulatory writing) and clinical care operations (documentation, inbox, handoffs, triage, governance, build-vs-buy economics) for Principals, Product leaders, CxOs, and clinical teams.
 
-Use newsletters as leads. Link to the primary paper and keep any public interviews or repositories in the optional `reading` list. Never put inbox links, subscriber identifiers or private mail in an edition. Each story can supply its own `heading`, `kicker` and `action`. The edition supports a `lede` and `through_line`.
+### Automated weekly Dagu workflow
+
+The Monday job ([`dags/healthcare-ai-digest.yaml`](../dags/healthcare-ai-digest.yaml), `0 8 * * 1` Pacific) runs `generate_medical_digest`, scanning six strictly temporal channels inside the edition lookback window (`--days 7` by default):
+
+1. **Email newsletters** (`NewsletterEmail` cached from Gmail, plus optional fresh sync)
+2. **NEJM, NEJM AI, and Eric Topol (Ground Truths)** dated RSS feeds
+3. **Readwise bookmarked tweets & Reader articles** (via v2 Export + v3 Reader APIs when `READWISE_TOKEN` is set; private `readwise.io/review/` URLs and tokens are never emitted)
+4. **Hacker News scrapes** (local `hackerstack` DB + live HN Algolia temporal search)
+5. **PubMed** multi-track workflow queries with full structured XML abstracts (`efetch`)
+6. **ClinicalTrials.gov v2** recently updated or results-posted workflow studies
+
+Signals appearing across multiple channels are merged and corroborated, previously published URLs/PMIDs/NCTs are deduplicated (allowing trials to return when results are newly posted), optional Jev triage scores strategic workflow depth, and OpenAI structured synthesis (with deterministic fallback) drafts each story with a `+ Go deeper` analysis and a validated `VisualExplainer`.
+
+Automatic publication remains disabled: the Dagu job stages a **pending** revision and runs `verify_medical_digest_edition` to confirm citation provenance and explainer integrity before staff review in **Publishing → Digest revisions**.
+
+```sh
+uv run python manage.py generate_medical_digest --dry-run --skip-jev --no-llm
+uv run python manage.py generate_medical_digest --days 7 --max-items 5
+```
+
+### Manual citation staging (`medical_weekly`)
+
+You can still curate an edition manually by identifier from [PubMed](https://www.ncbi.nlm.nih.gov/sites/books/NBK25499/) and [ClinicalTrials.gov](https://clinicaltrials.gov/data-api/api). Start with a decision a care or clinical-research team faces, keep editorial proposals distinct from study results, and never put inbox links, subscriber identifiers or private mail in an edition. Each story can supply its own `heading`, `kicker` and `action`. The edition supports a `lede` and `through_line`.
 
 Optional `--triage` on collection sends only the public study title to Jev. The two suggestions identify a likely reader and a question to investigate. An unavailable key or failed suggestion leaves the citation available for manual review. These labels have no effect on selection, medical claims or publication.
-
-Collection and drafting are manual. There is no scheduled medical job, automated selection or automatic publication. The command retrieves public citation metadata by identifier from [PubMed](https://www.ncbi.nlm.nih.gov/sites/books/NBK25499/) and [ClinicalTrials.gov](https://clinicaltrials.gov/data-api/api). Registry outcome names describe what a study measured. Verify the actual results and the story's interpretation against the underlying research before approval.
 
 Collect one or more numeric PMIDs or NCT identifiers in a development database. Append `--dry-run` to check the network response without writing a run.
 

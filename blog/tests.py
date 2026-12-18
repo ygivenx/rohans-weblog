@@ -1376,6 +1376,8 @@ class StaffAuthCheckTests(TestCase):
 class DaguDagConfigTests(TestCase):
     EXPECTED_DAGS = (
         "morning-digest.yaml",
+        "github-weekly-roundup.yaml",
+        "healthcare-ai-digest.yaml",
         "hackerstack-daily.yaml",
         "sync-gumroad.yaml",
         "sync-briefing-email.yaml",
@@ -1448,6 +1450,16 @@ class DaguDagConfigTests(TestCase):
         verify_step = next(s for s in md["steps"] if s["name"] == "verify")
         self.assertIn("digest_date", verify_step["run"])
         self.assertIn("get_absolute_url", verify_step["run"])
+
+        hc = yaml.safe_load(
+            (settings.BASE_DIR / "dags" / "healthcare-ai-digest.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
+        hc_gen = next(s for s in hc["steps"] if s["name"] == "generate")
+        hc_verify = next(s for s in hc["steps"] if s["name"] == "verify")
+        self.assertIn("generate_medical_digest", hc_gen["run"])
+        self.assertIn("verify_medical_digest_edition", hc_verify["run"])
         self.assertNotIn("issue_number", verify_step["run"])
         self.assertNotIn("is_published", verify_step["run"])
         self.assertEqual(d.payload_json["edition_number"], 62)

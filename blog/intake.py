@@ -630,6 +630,10 @@ _SECTION_THEME_MAP = {
     "the rabbit hole": "self-help",
     "from the archive": "politics",
     "on my radar": "ai",
+    "clinical research workflows": "science",
+    "clinical care & operations": "ai",
+    "validation, safety & governance": "politics",
+    "build vs. buy & deployment economics": "finance",
 }
 
 
