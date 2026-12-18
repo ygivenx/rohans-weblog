@@ -495,17 +495,14 @@ class MedicalCandidate:
 
 
 def ensure_medical_series():
-    series, created = Series.objects.get_or_create(
+    series, _ = Series.objects.get_or_create(
         slug=MEDICAL,
         defaults={
             "name": MEDICAL_SERIES_NAME,
-            "auto_publish": False,
+            "auto_publish": True,
             "description": MEDICAL_SERIES_DESCRIPTION,
         },
     )
-    if not created and series.auto_publish:
-        series.auto_publish = False
-        series.save(update_fields=["auto_publish"])
     return series
 
 
@@ -2215,7 +2212,7 @@ def run_medical_digest_pipeline(
             meta=meta_payload,
             source="api",
             strict=True,
-            require_review=True,
+            require_review=False,
         )
 
     summary["created"] = created
@@ -2249,6 +2246,9 @@ def verify_medical_digest_edition(edition_date):
     revision = digest.revisions.filter(state="pending").first()
     if not revision and digest.status != Digest.STATUS_PUBLISHED:
         raise MedicalDigestError("No pending or published AI in Healthcare edition")
+    checked_rev = (
+        revision or digest.revisions.filter(state="approved").order_by("-id").first()
+    )
 
     snapshot = revision.snapshot if revision else {}
     payload = snapshot.get("payload_json", digest.payload_json)
@@ -2259,17 +2259,15 @@ def verify_medical_digest_edition(edition_date):
             f"AI in Healthcare for {target_date.isoformat()} has zero stories"
         )
 
-    if revision:
+    if checked_rev:
         if (
-            not revision.run_id
-            or revision.run.pipeline != MEDICAL
-            or revision.run.status != "submitted"
+            not checked_rev.run_id
+            or checked_rev.run.pipeline != MEDICAL
+            or checked_rev.run.status != "submitted"
         ):
-            raise MedicalDigestError(
-                "Pending medical revision lacks a completed research run"
-            )
+            raise MedicalDigestError("Medical revision lacks a completed research run")
         refs = set(
-            revision.run.findings.filter(selected=True).values_list("url", flat=True)
+            checked_rev.run.findings.filter(selected=True).values_list("url", flat=True)
         )
         if len(items) != len(refs):
             raise MedicalDigestError(
@@ -2294,11 +2292,11 @@ def verify_medical_digest_edition(edition_date):
     meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
     return {
         "digest_id": digest.pk,
-        "revision_id": revision.pk if revision else None,
+        "revision_id": checked_rev.pk if checked_rev else None,
         "date": target_date.isoformat(),
         "edition_number": payload.get("edition_number"),
         "title": snapshot.get("title", digest.title),
-        "revision_state": revision.state if revision else None,
+        "revision_state": checked_rev.state if checked_rev else None,
         "status": digest.status,
         "story_count": len(items),
         "workflow_breakdown": meta.get("workflow_breakdown") or {},

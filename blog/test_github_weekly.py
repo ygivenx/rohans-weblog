@@ -204,8 +204,8 @@ class TrendingContinuationTests(TestCase):
             [r["full_name"] for r in result["selected_repos"]], ["skipped-org/skipped"]
         )
         self.assertEqual(result["memory_skipped"], 1)
-        self.assertEqual(result["revision_state"], "pending")
-        self.assertEqual(result["digest_status"], "draft")
+        self.assertEqual(result["revision_state"], "approved")
+        self.assertEqual(result["digest_status"], "published")
         self.assertFalse(Series.objects.filter(slug="github-weekly").exists())
         check = verify_github_roundup_edition(next_day)
         self.assertEqual(check["edition_number"], 11)
@@ -401,8 +401,7 @@ class WeeklyEditorialTests(TestCase):
                 digest_date=DAY, use_jev=False, use_llm=False, use_watchlist=False
             )
         issue = Digest.objects.get(pk=result["digest_id"])
-        self.assertEqual(issue.status, Digest.STATUS_DRAFT)
-        publish_digest(issue)
+        self.assertEqual(issue.status, Digest.STATUS_PUBLISHED)
         sections = issue.payload_json["sections"]
         self.assertEqual([s["heading"] for s in sections], list(SLOTS))
         self.assertEqual(len(sections[2]["items"]), 3)

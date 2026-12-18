@@ -60,7 +60,7 @@ The Monday job ([`dags/healthcare-ai-digest.yaml`](../dags/healthcare-ai-digest.
 
 Signals appearing across multiple channels are merged and corroborated, previously published URLs/PMIDs/NCTs are deduplicated (allowing trials to return when results are newly posted), optional Jev triage scores strategic workflow depth, and OpenAI structured synthesis (with deterministic fallback) drafts each story with a `+ Go deeper` analysis and a validated `VisualExplainer`.
 
-Automatic publication remains disabled: the Dagu job stages a **pending** revision and runs `verify_medical_digest_edition` to confirm citation provenance and explainer integrity before staff review in **Publishing → Digest revisions**.
+Dagu runs auto-publish `medical-weekly` and `github-trending` once provenance and visual explainer validation succeed (`Series.auto_publish=True` can be toggled off anytime in Django Admin). External agents (`/api/intake/`) and manual editor staging (`medical_weekly --draft`, `stage_github_trending`) remain blocked from auto-publishing and still require staff approval in **Publishing → Digest revisions**.
 
 ```sh
 uv run python manage.py generate_medical_digest --dry-run --skip-jev --no-llm

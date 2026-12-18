@@ -45,6 +45,26 @@ def save_snapshot(digest, snapshot):
     digest.tags.set(tags)
 
 
+def _validate_medical_evidence(run, payload, *, require_submitted=True):
+    if (
+        not run
+        or run.pipeline != MEDICAL
+        or (require_submitted and run.status != "submitted")
+    ):
+        raise ValueError("A completed medical run is required")
+    refs = set(run.findings.filter(selected=True).values_list("url", flat=True))
+    items = list(stories(payload))
+    if not items or len(items) != len(refs):
+        raise ValueError("Incomplete medical evidence")
+    for item in items:
+        if item["url"] not in refs or item["url"] not in [
+            s["url"] for s in item["sources"]
+        ]:
+            raise ValueError("Medical citation does not match the research run")
+        refs.remove(item["url"])
+        validate_spec(item.get("explainer"))
+
+
 def stage(series, external_id, snapshot, *, require_review=False):
     """Caller holds the series lock, including on a concurrent first submission."""
     run = current_run()
@@ -91,9 +111,12 @@ def stage(series, external_id, snapshot, *, require_review=False):
         not require_review
         and not external_agent
         and series.auto_publish
-        and series.slug != MEDICAL
         and (created or live)
     )
+    if auto and series.slug == MEDICAL:
+        _validate_medical_evidence(
+            run, snapshot["payload_json"], require_submitted=False
+        )
     if not live or auto:
         save_snapshot(digest, snapshot)
     digest.revisions.filter(state="pending").update(state="superseded")
@@ -131,25 +154,11 @@ def review(revision, reviewer, *, approve):
         if not digest.series.is_active:
             raise ValueError("Cannot publish an inactive series")
         if digest.series.slug == MEDICAL:
-            if (
-                not rev.run_id
-                or rev.run.pipeline != MEDICAL
-                or rev.run.status != "submitted"
-            ):
-                raise ValueError("A completed medical run is required")
-            refs = set(
-                rev.run.findings.filter(selected=True).values_list("url", flat=True)
+            _validate_medical_evidence(
+                rev.run if rev.run_id else None,
+                rev.snapshot["payload_json"],
+                require_submitted=True,
             )
-            items = list(stories(rev.snapshot["payload_json"]))
-            if not items or len(items) != len(refs):
-                raise ValueError("Incomplete medical evidence")
-            for item in items:
-                if item["url"] not in refs or item["url"] not in [
-                    s["url"] for s in item["sources"]
-                ]:
-                    raise ValueError("Medical citation does not match the research run")
-                refs.remove(item["url"])
-                validate_spec(item.get("explainer"))
         save_snapshot(digest, rev.snapshot)
         publish_live(digest)
     rev.state = "approved" if approve else "rejected"

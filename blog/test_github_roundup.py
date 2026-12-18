@@ -1833,7 +1833,7 @@ class PipelineTemplateAndCommandTests(TestCase):
         self.assertEqual(series.name, GITHUB_SERIES_NAME)
         self.assertEqual(series.description, GITHUB_SERIES_DESCRIPTION)
 
-        # The old intake policy cannot bypass editorial review of generated editions.
+        # When auto_publish=True, internal Dagu runs auto-publish directly (while external agents remain blocked).
         series.auto_publish = True
         series.save(update_fields=["auto_publish"])
         self.assertEqual(
@@ -1859,11 +1859,11 @@ class PipelineTemplateAndCommandTests(TestCase):
             )
 
         self.assertEqual(res2["edition_number"], 2)
-        self.assertEqual(res2["digest_status"], Digest.STATUS_DRAFT)
-        self.assertEqual(res2["revision_state"], "pending")
-        self.assertFalse(FeedItem.objects.exists())
+        self.assertEqual(res2["digest_status"], Digest.STATUS_PUBLISHED)
+        self.assertEqual(res2["revision_state"], "approved")
+        self.assertTrue(FeedItem.objects.exists())
         verified2 = verify_github_roundup_edition("2026-12-10")
-        self.assertEqual(verified2["status"], Digest.STATUS_DRAFT)
+        self.assertEqual(verified2["status"], Digest.STATUS_PUBLISHED)
 
     def test_enrichment_reorders_triage_and_enriches_memory_replacements(self):
         series = ensure_github_series()

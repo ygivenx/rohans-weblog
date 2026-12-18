@@ -337,7 +337,7 @@ class SeriesAdmin(admin.ModelAdmin):
     prepopulated_fields = {"slug": ("name",)}
 
     def get_readonly_fields(self, request, obj=None):
-        return ("slug", "auto_publish") if obj and obj.slug == MEDICAL else ()
+        return ("slug",) if obj and obj.slug == MEDICAL else ()
 
     def get_prepopulated_fields(self, request, obj=None):
         return {} if obj and obj.slug == MEDICAL else self.prepopulated_fields

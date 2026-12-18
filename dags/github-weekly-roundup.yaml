@@ -1,4 +1,4 @@
-description: Continue GitHub AI Trending on Thursdays with Jev triage and editorial review.
+description: Continue GitHub AI Trending on Thursdays with Jev triage and auto-publish (external agents remain blocked from direct publishing).
 schedule: "0 8 * * 4"
 catchup_window: "6h"
 overlap_policy: skip

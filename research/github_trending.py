@@ -46,7 +46,7 @@ def submit_trending(*, day, number, edited=False, **content):
         title=title_for(day, number),
         edition_number=number,
         external_id=existing.external_id if existing else day.isoformat(),
-        require_review=True,
+        require_review=edited,
         strict=True,
         **content,
     )

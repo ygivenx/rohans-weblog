@@ -1,4 +1,4 @@
-description: Weekly temporal AI in Healthcare & Clinical Research Workflows digest (newsletters, NEJM/Topol, Readwise tweets, HN, PubMed, ClinicalTrials.gov) staged for editorial review.
+description: Weekly temporal AI in Healthcare & Clinical Research Workflows digest (newsletters, NEJM/Topol, Readwise tweets, HN, PubMed, ClinicalTrials.gov) auto-published after provenance & explainer validation.
 schedule: "0 8 * * 1"
 catchup_window: "6h"
 overlap_policy: skip

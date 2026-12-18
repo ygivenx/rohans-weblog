@@ -10,8 +10,7 @@ from django.test import TestCase, override_settings
 from blog.models import Digest, NewsletterEmail, Series
 from blog.testing import TEST_STORAGES
 from hackerstack.models import Evidence, Resource
-from publishing.models import DigestRevision
-from publishing.revisions import MEDICAL, review
+from publishing.revisions import MEDICAL
 from research.collectors.medical import (
     fetch_hackernews_medical_signals,
     fetch_newsletter_medical_signals,
@@ -396,20 +395,19 @@ class AutomatedMedicalPipelineTests(TestCase):
             )
 
         self.assertEqual(result["status"], "submitted")
-        self.assertEqual(result["revision_state"], "pending")
-        self.assertEqual(result["digest_status"], Digest.STATUS_DRAFT)
+        self.assertEqual(result["revision_state"], "approved")
+        self.assertEqual(result["digest_status"], Digest.STATUS_PUBLISHED)
         self.assertEqual(result["selected"], 4)
         self.assertGreaterEqual(result["workflow_breakdown"]["clinical_research"], 2)
         self.assertGreaterEqual(result["workflow_breakdown"]["clinical_care"], 1)
 
-        # Must pass the Dagu verify step
+        # Must pass the Dagu verify step (validating approved revision provenance & explainers)
         verified = verify_medical_digest_edition("2026-12-18")
         self.assertEqual(verified["story_count"], 4)
-        self.assertEqual(verified["revision_state"], "pending")
+        self.assertEqual(verified["revision_state"], "approved")
+        self.assertEqual(verified["status"], Digest.STATUS_PUBLISHED)
 
-        # Must pass publishing.revisions.review() medical approval gate end-to-end
-        rev = DigestRevision.objects.get(pk=result["revision_id"])
-        published = review(rev, self.editor, approve=True)
+        published = Digest.objects.get(pk=result["digest_id"])
         self.assertEqual(published.status, Digest.STATUS_PUBLISHED)
 
         # Confirm public rendering includes Go deeper and Explain visually

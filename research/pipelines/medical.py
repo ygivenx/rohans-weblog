@@ -212,7 +212,7 @@ def stage_medical(*, replay, bundle, dry_run=False):
                 "description": "What changes for patients and care teams when AI enters daily practice. Evidence, trade-offs and decisions for health systems.",
             },
         )
-        digest, created = submit_digest(series=series, **edition)
+        digest, created = submit_digest(series=series, require_review=True, **edition)
     return {
         **summary,
         "status": "submitted",
