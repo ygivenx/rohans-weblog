@@ -3,6 +3,7 @@
 import re
 from collections import defaultdict, deque
 from datetime import date
+from textwrap import shorten
 
 GEM_LIMIT = 100
 TOPICS = {
@@ -54,14 +55,23 @@ def engineering_topic(repo):
 
 def in_week_discussions(repo):
     return [
-        d for d in repo.hackerstack_discussions if d.get("in_window") and d.get("url")
+        d
+        for d in repo.hackerstack_discussions
+        if isinstance(d, dict) and d.get("in_window") and d.get("url")
     ]
+
+
+def release_notes(repo):
+    """Keep the full excerpt bounded at collection, including later upgrade notes."""
+    return repo.latest_release_body if repo.weekly_event == "Release" else ""
 
 
 def order_for_enrichment(repos):
     """Reserve inspection capacity before the README and release fetch budget runs out."""
     pools = defaultdict(deque)
-    for r in sorted(repos, key=lambda r: (-r.deterministic_score, r.canonical_key)):
+    # Most repositories tie before we fetch files. Keep GitHub's discovery
+    # order within each pool so the budget isn't spent on alphabetical owners.
+    for r in sorted(repos, key=lambda r: -r.deterministic_score):
         if r.exclusion_reason:
             continue
         if r.is_watchlist:
@@ -193,13 +203,21 @@ def organize(payload, selected, clean):
             sections.append({"heading": heading, "items": items})
     payload["sections"] = sections
     blurbs = {c["title"].lower(): c["blurb"] for c in payload["top_stories"]}
-    payload["top_stories"] = [
-        {
-            "title": s["items"][0]["title"],
-            "section": s["heading"],
-            "blurb": blurbs.get(s["items"][0]["repo_key"])
-            or s["items"][0]["repo_meta"]["why_now"],
-        }
-        for s in sections[:3]
-    ]
+    payload["top_stories"] = []
+    for section in sections[:3]:
+        story = section["items"][0]
+        meta = story["repo_meta"]
+        blurb = (
+            blurbs.get(story["repo_key"])
+            or story.get("dek")
+            or meta.get("what_changed")
+            or meta["why_now"]
+        )
+        payload["top_stories"].append(
+            {
+                "title": story["title"],
+                "section": section["heading"],
+                "blurb": shorten(blurb, width=160, placeholder="…"),
+            }
+        )
     return payload

@@ -108,6 +108,7 @@ def run_morning_digest_pipeline(
                 "email_pk": c.email_pk,
                 "date": str(c.date),
                 "section": c.section,
+                "jev_model": c.jev_model,
                 "novelty": c.p_novelty,
                 "signal": c.p_signal,
             },

@@ -4,6 +4,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from blog.intake import IntakeError
 from blog.github_roundup import (
+    GITHUB_SERIES_NAME,
     MAX_DAYS,
     MAX_ITEMS,
     GitHubRoundupError,
@@ -16,7 +17,7 @@ class Command(BaseCommand):
     help = (
         "Discover weekly open-source changes and overlooked projects, enforce "
         "substance/relevance eligibility, optionally triage with Jev, and synthesize "
-        "the weekly GitHub Weekly Roundup digest."
+        "a review draft for GitHub AI Trending."
     )
 
     def add_arguments(self, parser):
@@ -111,7 +112,7 @@ class Command(BaseCommand):
         ):
             reason = result.get("reason") or status or "no_edition"
             raise CommandError(
-                f"GitHub Weekly Roundup produced no edition for {result.get('date')} "
+                f"{GITHUB_SERIES_NAME} produced no edition for {result.get('date')} "
                 f"(status={status}, reason={reason}, scanned={result.get('scanned', 0)})"
             )
 
@@ -132,9 +133,9 @@ class Command(BaseCommand):
         )
         self.stdout.write(
             self.style.SUCCESS(
-                f"GitHub Weekly Roundup {'created' if result['created'] else 'updated'} "
+                f"{GITHUB_SERIES_NAME} {'created' if result['created'] else 'updated'} "
                 f"(id={result['digest_id']}, edition={result.get('edition_number')}, "
-                f"status={result['digest_status']}, "
+                f"status={result['digest_status']}, revision={result['revision_state']}, "
                 f"scanned={result['scanned']}, watchlist={result.get('watchlist_hits', 0)}, "
                 f"memory_skipped={result['memory_skipped']}, "
                 f"selected={result['selected']}/{result['candidates']}, "

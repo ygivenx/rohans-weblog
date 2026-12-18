@@ -1,21 +1,38 @@
+import json
 from datetime import date
+from importlib import import_module
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.apps import apps
+from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from blog.github_roundup import (
+    RELEASE_BODY_MAX_CHARS,
     RepoCandidate,
+    _build_github_synthesis_messages,
+    _normalize_release_record,
     build_search_queries,
     filter_recently_featured,
+    format_window_range,
     score_repository_signals,
     select_repos_with_runner_ups,
     run_github_roundup_pipeline,
+    verify_github_roundup_edition,
 )
-from blog.intake import submit_digest, publish_digest, unpublish_digest
+from blog.intake import IntakeError, submit_digest, publish_digest, unpublish_digest
 from blog.models import Digest, GitHubMention, Series
+from blog.search import search_content
 from blog.testing import TEST_STORAGES
+from publishing.revisions import review
 from research.github_editorial import SLOTS, order_for_enrichment
+from research.github_trending import TRENDING, stage_edited_issue, submit_trending
+from research.models import ResearchRun
+from rohans_weblog.jev import JEV_MODEL
 
 
 DAY = date(2026, 12, 10)
@@ -53,7 +70,225 @@ def release(repo, version="v2.0.0"):
 
 
 @override_settings(STORAGES=TEST_STORAGES)
+class TrendingContinuationTests(TestCase):
+    def setUp(self):
+        self.series = Series.objects.create(
+            slug=TRENDING, name="Github Trending", auto_publish=True
+        )
+        self.day = date(2026, 12, 17)
+        self.edition = Digest.objects.create(
+            series=self.series,
+            digest_date=self.day,
+            external_id="smuse-issue-ten",
+            title="GitHub AI Trending — Edition 10 (Dec 17, 2026)",
+            body_md="https://github.com/known-org/known\n\n**Filtered out:** https://github.com/skipped-org/skipped",
+        )
+        publish_digest(self.edition)
+        self.edition.refresh_from_db()
+        self.bundle = json.loads(
+            (
+                Path(__file__).resolve().parents[1]
+                / "research/editions/github-trending-2026-12-17.json"
+            ).read_text(encoding="utf-8")
+        )
+
+    def test_original_edition_and_feed_stay_live_until_review(self):
+        old = self.edition
+        result = stage_edited_issue(self.bundle)
+        self.assertEqual(result["state"], "pending")
+        self.assertEqual(result["url"], "/digests/github-trending/2026-12-17/")
+        current = self.series.digests.get()
+        self.assertEqual(current.body_md, old.body_md)
+        self.assertEqual(current.mirrored_feed_item.body, old.mirrored_feed_item.body)
+        self.assertEqual(
+            current.revisions.get(state="approved").snapshot["body_md"], old.body_md
+        )
+        check = verify_github_roundup_edition(self.day)
+        self.assertEqual(
+            (check["edition_number"], check["revision_state"]), (10, "pending")
+        )
+        with self.assertRaisesMessage(IntakeError, "editor's revision"):
+            submit_trending(day=self.day, number=10)
+        editor = get_user_model().objects.create_superuser(username="editor")
+        review(current.revisions.get(pk=result["revision_id"]), editor, approve=True)
+        current.refresh_from_db()
+        self.assertEqual(current.external_id, old.external_id)
+        self.assertEqual(current.published_at, old.published_at)
+        self.assertEqual(current.mirrored_feed_item_id, old.mirrored_feed_item_id)
+        self.assertIn("DeskDive", current.mirrored_feed_item.body)
+        page = self.client.get(result["url"])
+        self.assertContains(page, "Edition No. 10")
+        self.assertContains(page, "Adopt / skip", count=2)
+        self.assertNotContains(page, "0 stars at review")
+        self.assertContains(page, "/digests/github-trending/projects/")
+        self.assertContains(
+            self.client.get("/digests/github-trending/topics/agents/"), "freefall"
+        )
+
+    def test_retire_weekly_preserves_records_and_hides_feeds_and_search(self):
+        weekly = Series.objects.create(
+            slug="github-weekly", name="GitHub Weekly", auto_publish=True
+        )
+        issue, _ = submit_digest(
+            series=weekly,
+            title="ObsoleteWeeklyTitle",
+            digest_date="2026-12-08",
+            body="Superseded coverage.",
+        )
+        card = issue.mirrored_feed_item
+        self.assertContains(self.client.get("/"), "ObsoleteWeeklyTitle")
+        migration = import_module("blog.migrations.0015_retire_github_weekly")
+        migration.retire(apps, SimpleNamespace(connection=connection))
+        weekly.refresh_from_db()
+        self.assertFalse(weekly.is_active)
+        self.assertEqual(weekly.digests.get().mirrored_feed_item_id, card.pk)
+        self.assertEqual(self.client.get(card.get_absolute_url()).status_code, 404)
+        self.assertNotContains(self.client.get("/"), "ObsoleteWeeklyTitle")
+        self.assertFalse(search_content("ObsoleteWeeklyTitle")["feed_items"].exists())
+        self.assertNotContains(self.client.get("/digests/"), weekly.get_absolute_url())
+        for old_url in [weekly.get_absolute_url(), issue.get_absolute_url()]:
+            self.assertRedirects(
+                self.client.get(old_url),
+                self.series.get_absolute_url(),
+                status_code=301,
+            )
+        self.assertRedirects(
+            self.client.get("/digests/github-weekly/projects/?q=abc"),
+            "/digests/github-trending/projects/?q=abc",
+            status_code=301,
+        )
+        self.assertRedirects(
+            self.client.get("/digests/github-weekly/topics/agents/"),
+            "/digests/github-trending/topics/",
+            status_code=301,
+        )
+        self.assertEqual(
+            self.client.get(self.edition.get_absolute_url()).status_code, 200
+        )
+        with self.assertRaises(IntakeError):
+            submit_digest(
+                series=weekly,
+                title="No more",
+                digest_date="2026-12-18",
+                body="No more issues.",
+            )
+
+    def test_following_thursday_uses_archive_number_and_only_eligible_ai(self):
+        pool = [
+            candidate("known", "llm"),
+            candidate("skipped", "llm"),
+            candidate("storage", "database", 9000),
+        ]
+        for repo in pool:
+            repo.created_at = "2026-12-20T00:00:00Z"
+            repo.pushed_at = "2026-12-21T00:00:00Z"
+        next_day = date(2026, 12, 24)
+        with (
+            patch(
+                "blog.github_roundup.discover_repositories", return_value=pool
+            ) as discover,
+            patch("blog.github_roundup.enrich_repositories"),
+        ):
+            result = run_github_roundup_pipeline(
+                digest_date=next_day,
+                use_jev=False,
+                use_llm=False,
+                use_watchlist=False,
+            )
+        self.assertEqual(result["status"], "submitted")
+        queries = discover.call_args.kwargs["queries"]
+        self.assertTrue(all("is:public" in q and q.count(" OR ") <= 5 for q in queries))
+        self.assertTrue(any("llm" in q and "stars:0..99" in q for q in queries))
+        self.assertTrue(any("pushed:2026-12-18..2026-12-24" in q for q in queries))
+        self.assertEqual(
+            [r["full_name"] for r in result["selected_repos"]], ["skipped-org/skipped"]
+        )
+        self.assertEqual(result["memory_skipped"], 1)
+        self.assertEqual(result["revision_state"], "pending")
+        self.assertEqual(result["digest_status"], "draft")
+        self.assertFalse(Series.objects.filter(slug="github-weekly").exists())
+        check = verify_github_roundup_edition(next_day)
+        self.assertEqual(check["edition_number"], 11)
+        self.assertIn("Edition 11 (Dec 24, 2026)", check["title"])
+
+    def test_ambiguous_or_misnumbered_archive_stops_staging(self):
+        with self.assertRaisesMessage(IntakeError, "Edition number"):
+            stage_edited_issue({**self.bundle, "edition_number": 11})
+        Digest.objects.create(
+            series=self.series,
+            digest_date=self.day,
+            external_id="duplicate",
+            title="Duplicate",
+        )
+        with self.assertRaisesMessage(IntakeError, "Multiple Trending"):
+            stage_edited_issue(self.bundle)
+        self.assertFalse(self.edition.revisions.exists())
+
+
+@override_settings(STORAGES=TEST_STORAGES)
 class WeeklyEditorialTests(TestCase):
+    def test_window_includes_seven_complete_utc_dates(self):
+        previous, first, last, tomorrow = [candidate(str(i)) for i in range(4)]
+        previous.created_at = "2026-12-03T23:59:59Z"
+        first.created_at = "2026-12-04T00:00:00Z"
+        last.created_at = "2026-12-10T23:59:59.999999Z"
+        tomorrow.created_at = "2026-12-11T00:00:00Z"
+        pool = [previous, first, last, tomorrow]
+        score_repository_signals(pool, ref_date=DAY)
+        self.assertEqual([r.weekly_event for r in pool], ["", "Launch", "Launch", ""])
+        self.assertEqual(format_window_range(DAY, 1), "Dec 10, 2026")
+        messages = _build_github_synthesis_messages([first, last], DAY)
+        inputs = json.loads(messages[1]["content"])
+        self.assertEqual(inputs["window_start"], "2026-12-04")
+        self.assertEqual(inputs["window_label"], "Dec 4–10, 2026")
+
+    def test_upgrade_details_reach_both_models_and_jev_version_is_recorded(self):
+        repo = release(candidate(topic="llm"))
+        migration = "Upgrade tip — disable `auto_discovery` on older devices."
+        repo.latest_release_body = _normalize_release_record(
+            {
+                "tag_name": repo.latest_release_tag,
+                "body": "New capability. " * 90 + "\n" + migration,
+            }
+        )["body"]
+        self.assertLessEqual(len(repo.latest_release_body), RELEASE_BODY_MAX_CHARS)
+        self.assertTrue(repo.latest_release_body.endswith(migration))
+        with (
+            patch.dict("os.environ", {"JEV_API_KEY": "fake"}),
+            patch("blog.github_roundup.discover_repositories", return_value=[repo]),
+            patch("blog.github_roundup.enrich_repositories"),
+            patch(
+                "blog.github_roundup._http_post_json_with_backoff",
+                return_value={
+                    "answers": {
+                        "signal": {"noul": 0.91},
+                        "novelty": {"noul": 0.4},
+                        "section": {"choice": "hardware"},
+                        "depth": {"choice": "feature"},
+                    }
+                },
+            ) as post,
+        ):
+            result = run_github_roundup_pipeline(
+                digest_date=DAY, use_llm=False, use_watchlist=False
+            )
+
+        sent = post.call_args.args[1]
+        self.assertEqual(sent["model"], JEV_MODEL)
+        self.assertEqual(sent["state"]["release_notes"], repo.latest_release_body)
+        messages = _build_github_synthesis_messages([repo], DAY)
+        inputs = json.loads(messages[1]["content"])
+        evidence = inputs["dossier"][0]["repositories"][0]
+        self.assertEqual(evidence["release_notes"], repo.latest_release_body)
+        finding = ResearchRun.objects.get(pk=result["run_id"]).findings.get()
+        self.assertEqual(finding.evidence["jev_model"], JEV_MODEL)
+        self.assertEqual(finding.evidence["novelty"], 0.4)
+        self.assertEqual(result["jev_model"], JEV_MODEL)
+        self.assertIn("v2.0.0", result["edition_headline"])
+        card = result["normalized_payload"]["top_stories"][0]
+        self.assertIn("New capability", card["blurb"])
+        self.assertLessEqual(len(card["blurb"]), 160)
+
     def test_small_repo_can_lead_and_only_this_week_counts(self):
         old = candidate("old", stars=1000000)
         old.created_at = "2020-01-01T00:00:00Z"
@@ -74,6 +309,9 @@ class WeeklyEditorialTests(TestCase):
     def test_current_discussion_can_surface_older_project(self):
         item = candidate("older", "robotics")
         item.created_at = "2022-01-01T00:00:00Z"
+        item.latest_release_tag = "v0.1.0"
+        item.latest_release_published_at = "2022-02-01T00:00:00Z"
+        item.latest_release_body = "Outdated announcement."
         item.hackerstack_discussions = [
             {
                 "source": "Hacker News",
@@ -85,9 +323,24 @@ class WeeklyEditorialTests(TestCase):
         score_repository_signals([item], ref_date=DAY)
         self.assertEqual(item.weekly_event, "Discussion")
         self.assertEqual(item.section, "hardware")
+        messages = _build_github_synthesis_messages([item], DAY)
+        self.assertNotIn("Outdated announcement", messages[1]["content"])
+        self.assertNotIn("v0.1.0", messages[1]["content"])
         item.hackerstack_discussions[0]["in_window"] = False
         score_repository_signals([item], ref_date=DAY)
         self.assertEqual(item.exclusion_reason, "no_weekly_event")
+
+    def test_enrichment_ties_preserve_discovery_order_within_each_pool(self):
+        first = candidate("zulu", stars=300)
+        later = candidate("alpha", stars=300)
+        small = candidate("yankee")
+        other_small = candidate("bravo")
+        strongest = release(candidate("victor", stars=300))
+        pool = [first, later, small, other_small, strongest]
+        score_repository_signals(pool, ref_date=DAY)
+        self.assertEqual(
+            order_for_enrichment(pool), [small, strongest, other_small, first, later]
+        )
 
     def test_discovery_and_enrichment_keep_small_and_established_candidates(self):
         queries = build_search_queries(DAY)
@@ -109,7 +362,7 @@ class WeeklyEditorialTests(TestCase):
 
     def test_full_issue_roles_visual_and_radar(self):
         series = Series.objects.create(
-            slug="github-weekly", name="GitHub Weekly", auto_publish=True
+            slug=TRENDING, name="GitHub AI Trending", auto_publish=True
         )
         returning = release(candidate("returning", stars=1700))
         prior, _ = submit_digest(
@@ -135,6 +388,8 @@ class WeeklyEditorialTests(TestCase):
             for i, topic in enumerate(["numerical", "embedded", "database"])
         )
         pool.extend(candidate(f"large{i}", "networking", 1000) for i in range(10))
+        for repo in pool:
+            repo.topics.append("llm")
         pool[5].readme_dossier = {
             "architecture": "A local queue routes events to workers."
         }
@@ -146,6 +401,8 @@ class WeeklyEditorialTests(TestCase):
                 digest_date=DAY, use_jev=False, use_llm=False, use_watchlist=False
             )
         issue = Digest.objects.get(pk=result["digest_id"])
+        self.assertEqual(issue.status, Digest.STATUS_DRAFT)
+        publish_digest(issue)
         sections = issue.payload_json["sections"]
         self.assertEqual([s["heading"] for s in sections], list(SLOTS))
         self.assertEqual(len(sections[2]["items"]), 3)
@@ -163,8 +420,8 @@ class WeeklyEditorialTests(TestCase):
 
     def test_timeline_uses_observed_dates(self):
         pool = [
-            release(candidate("first", stars=200)),
-            release(candidate("second", stars=300)),
+            release(candidate("first", "llm", stars=200)),
+            release(candidate("second", "llm", stars=300)),
         ]
         with (
             patch("blog.github_roundup.discover_repositories", return_value=pool),
@@ -188,7 +445,7 @@ class WeeklyEditorialTests(TestCase):
 @override_settings(STORAGES=TEST_STORAGES)
 class WeeklyArchiveTests(TestCase):
     def setUp(self):
-        self.series = Series.objects.create(slug="github-weekly", name="GitHub Weekly")
+        self.series = Series.objects.create(slug=TRENDING, name="GitHub AI Trending")
         self.project = reverse("blog:github_project", args=["team", "db.engine"])
         self.topic = reverse("blog:github_topic", args=["databases"])
 

@@ -3,12 +3,12 @@ from datetime import timezone as dt_timezone
 
 from blog.intake import normalize_structured_payload
 from django.utils import timezone
-from publishing.composition import submit_digest
 from research import github_editorial as editorial
+from research.github_trending import TRENDING, submit_trending
 from research.runs import record_findings, tracked
 
 
-@tracked("github-weekly")
+@tracked(TRENDING)
 def run_github_roundup_pipeline(
     *,
     since_days=7,
@@ -67,6 +67,9 @@ def run_github_roundup_pipeline(
     # 1. Discovery: bounded search queries + established-project watchlist release lane
     discovered = github.discover_repositories(
         ref_date=ref_date,
+        queries=github.build_search_queries(
+            ref_date, since_days=since_days, min_stars=min_stars
+        ),
         since_days=since_days,
         min_stars=min_stars,
         token=resolved_token or None,
@@ -134,7 +137,10 @@ def run_github_roundup_pipeline(
             else max(int(max_items) + 4, 12)
         ),
     )
-    enrichment_pool = editorial.order_for_enrichment(discovered)[:enrich_cap]
+    ordered = editorial.order_for_enrichment(discovered)
+    # Prioritize AI candidates, leaving room for signals found in the README.
+    ordered.sort(key=lambda r: r.ai_relevance_score < github.AI_RELEVANCE_MIN)
+    enrichment_pool = ordered[:enrich_cap]
     dispatched_enrichment_keys = set()
     if enrichment_pool:
         github.enrich_repositories(
@@ -150,13 +156,8 @@ def run_github_roundup_pipeline(
     github.score_repository_signals(
         discovered, ref_date=ref_date, since_days=since_days
     )
-    discovered.sort(
-        key=lambda r: (
-            bool(r.exclusion_reason),
-            -r.deterministic_score,
-            r.canonical_key,
-        )
-    )
+    # Preserve discovery order on ties for the replacement fetches too.
+    discovered.sort(key=lambda r: (bool(r.exclusion_reason), -r.deterministic_score))
 
     # Check all prior published coverage for a genuine new release.
     fresh_candidates, memory_skipped = github.filter_recently_featured(
@@ -181,6 +182,7 @@ def run_github_roundup_pipeline(
     # 5. Enrich any eligible replacements exposed by memory filtering, then re-score & re-sort
     triage_cap = max(int(max_items) * 2 + 4, 18)
     eligible_fresh = [r for r in fresh_candidates if not r.exclusion_reason]
+    eligible_fresh.sort(key=lambda r: r.ai_relevance_score < github.AI_RELEVANCE_MIN)
     replacements_to_enrich = [
         r
         for r in eligible_fresh[:triage_cap]
@@ -219,9 +221,11 @@ def run_github_roundup_pipeline(
             r.canonical_key,
         )
     )
-    triage_pool = [r for r in enriched_candidates if not r.exclusion_reason][
-        :triage_cap
-    ]
+    triage_pool = [
+        r
+        for r in enriched_candidates
+        if not r.exclusion_reason and r.ai_relevance_score >= github.AI_RELEVANCE_MIN
+    ][:triage_cap]
 
     if not triage_pool:
         return {
@@ -289,7 +293,9 @@ def run_github_roundup_pipeline(
                 "role": repo.slot,
                 "weekly_event": repo.weekly_event,
                 "weekly_date": repo.weekly_date,
+                "jev_model": github.JEV_MODEL if repo.jev_scored else "",
                 "signal": repo.p_signal,
+                "novelty": repo.p_novelty,
                 "corroboration": repo.hackerstack_corroboration,
             },
         }
@@ -382,7 +388,7 @@ def run_github_roundup_pipeline(
     sections_payload = list(synthesized.get("sections") or [])
     through_line = (synthesized.get("through_line") or "").strip()
     edition_headline = (synthesized.get("title") or "").strip()
-    edition_number = next_edition_number(github.GITHUB_SERIES_SLUG, ref_date)
+    edition_number = next_edition_number(TRENDING, ref_date)
 
     enrichment_stats = {
         "release_ok": sum(1 for r in selected if r.release_fetch_status == "ok"),
@@ -444,7 +450,7 @@ def run_github_roundup_pipeline(
 
     summary = {
         "status": "dry_run" if dry_run else "submitted",
-        "series": github.GITHUB_SERIES_SLUG,
+        "series": TRENDING,
         "date": date_str,
         "edition_number": edition_number,
         "edition_headline": edition_headline,
@@ -456,6 +462,7 @@ def run_github_roundup_pipeline(
         "runner_ups": len(runner_ups),
         "tickers": tickers,
         "ticker_label": ticker_label,
+        "jev_model": github.JEV_MODEL if jev_called else "",
         "jev_used": jev_used,
         "jev_called": jev_called,
         "jev_failed": jev_failed,
@@ -496,14 +503,11 @@ def run_github_roundup_pipeline(
     if dry_run:
         return summary
 
-    series_obj = github.ensure_github_series()
-    edition_title = github.format_roundup_title(ref_date, since_days=since_days)
-    digest, created = submit_digest(
-        series=series_obj,
-        title=edition_title,
-        digest_date=ref_date,
+    github.ensure_github_series()
+    digest, created = submit_trending(
+        day=ref_date,
+        number=edition_number,
         edition_headline=edition_headline,
-        edition_number=edition_number,
         lede=synthesized.get("lede", ""),
         tickers=tickers,
         ticker_label=ticker_label,
@@ -517,7 +521,6 @@ def run_github_roundup_pipeline(
         also_cta="Repo",
         meta=meta_payload,
         source="api",
-        strict=True,
     )
 
     summary["revision_id"] = digest.submitted_revision.pk

@@ -37,6 +37,7 @@ from research.runs import record_usage
 from research.pipelines.morning_digest import (
     run_morning_digest_pipeline as run_morning_digest_pipeline,
 )
+from rohans_weblog.jev import JEV_ENDPOINT, JEV_MODEL
 
 from .intake import (
     DEFAULT_SERIES_SLUG,
@@ -51,8 +52,6 @@ from .models import Digest, NewsletterEmail
 
 logger = logging.getLogger(__name__)
 
-JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone"
-JEV_MODEL = "jev-1.14.0"
 JEV_MAX_BODY_CHARS = 24_000
 OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
 DEFAULT_OPENAI_MODEL = "gpt-6-luna"
@@ -278,6 +277,7 @@ _TRACKING_PARAMS = {
 }
 _URL_IN_MD_RE = re.compile(r"https?://[^\s<>)\"']+")
 _EDITION_NO_RE = re.compile(r"\bEdition\s+No\.\s*(\d+)\b", re.IGNORECASE)
+_EDITION_TITLE_RE = re.compile(r"\bEdition\s+(?:No\.?\s*)?#?(\d+)\b", re.IGNORECASE)
 
 _MARKET_SYMBOLS = (
     ("S&P 500", "^GSPC", "index"),
@@ -317,6 +317,7 @@ class Candidate:
     score: float = 0.0
     email_pk: int | None = None
     already_scored: bool = False
+    jev_model: str = ""
 
 
 def canonicalize_url(url):
@@ -814,6 +815,7 @@ def prepare_candidates(newsletters, *, lookback_days=14, exclude_date=None):
             depth=nl.get("jev_depth") or "brief",
             email_pk=nl.get("email_pk"),
             already_scored=already_scored,
+            jev_model=nl.get("jev_model", "") if already_scored else "",
         )
 
     return list(by_key.values())
@@ -862,6 +864,7 @@ def score_candidate_with_jev(candidate, api_key, *, timeout=25):
     candidate.section = section
     candidate.depth = depth
     candidate.already_scored = True
+    candidate.jev_model = JEV_MODEL
 
     if candidate.email_pk:
         NewsletterEmail.objects.filter(pk=candidate.email_pk).update(
@@ -869,7 +872,7 @@ def score_candidate_with_jev(candidate, api_key, *, timeout=25):
             jev_signal=candidate.p_signal,
             jev_novelty=candidate.p_novelty,
             jev_depth=candidate.depth,
-            jev_model=JEV_MODEL,
+            jev_model=candidate.jev_model,
             jev_scored_at=timezone.now(),
         )
     return candidate
@@ -1325,6 +1328,7 @@ def _cached_emails_as_dicts(label, since_days, limit):
             "jev_signal": e.jev_signal,
             "jev_novelty": e.jev_novelty,
             "jev_depth": e.jev_depth,
+            "jev_model": e.jev_model,
             "jev_scored_at": e.jev_scored_at,
             "email_pk": e.pk,
         }
@@ -1342,6 +1346,18 @@ def format_digest_title(digest_date):
     return f"Morning Digest \u2014 {d.strftime('%B')} {d.day}, {d.year}"
 
 
+def _recorded_edition(digest):
+    if isinstance(digest.payload_json, dict):
+        num = digest.payload_json.get("edition_number")
+        if type(num) is int and num > 0:
+            return num
+    # Smuse numbered the title, with an unnumbered catch-up before Edition 1.
+    match = _EDITION_TITLE_RE.search(digest.title) or _EDITION_NO_RE.search(
+        digest.body_md or ""
+    )
+    return int(match.group(1)) if match else None
+
+
 def next_edition_number(series_slug, digest_date):
     """Determine sequential edition number, continuing seamlessly from prior editions."""
     d = (
@@ -1350,10 +1366,8 @@ def next_edition_number(series_slug, digest_date):
         else date.fromisoformat(str(digest_date)[:10])
     )
     existing = Digest.objects.filter(series__slug=series_slug, digest_date=d).first()
-    if existing and isinstance(existing.payload_json, dict):
-        num = existing.payload_json.get("edition_number")
-        if isinstance(num, int) and num > 0:
-            return num
+    if existing and (number := _recorded_edition(existing)):
+        return number
 
     prev = (
         Digest.objects.filter(series__slug=series_slug, digest_date__lt=d)
@@ -1361,13 +1375,8 @@ def next_edition_number(series_slug, digest_date):
         .first()
     )
     if prev:
-        if isinstance(prev.payload_json, dict):
-            num = prev.payload_json.get("edition_number")
-            if isinstance(num, int) and num > 0:
-                return num + 1
-        match = _EDITION_NO_RE.search(prev.body_md or "")
-        if match:
-            return int(match.group(1)) + 1
+        if number := _recorded_edition(prev):
+            return number + 1
         return (
             Digest.objects.filter(series__slug=series_slug, digest_date__lt=d).count()
             + 1

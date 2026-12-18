@@ -10,17 +10,46 @@ Run `uv run python manage.py migrate` before starting the web process or schedul
 
 Submitting an edition again supersedes its pending revision. In manual series, a previously published edition and feed card stay live until the replacement is approved. Existing automatic series retain their publishing policy. API submissions return the live digest status separately from the new revision's state. A series can have a published digest with a pending correction.
 
-## GitHub Weekly
+## GitHub AI Trending
 
-The scheduled command searches for launches, active projects and small repositories across engineering topics. A push gets a project inspected. Publication requires a repository creation, stable release or linked discussion in the edition window. Ranking uses technical evidence, the event, release details and independent discussions, with optional Jev review. These signals indicate editorial relevance. They cannot prove adoption.
+The Thursday job continues Smuse’s `github-trending` archive. Migration 0014 indexes its published projects. Migration 0015 makes the separate `github-weekly` archive inactive, preserving records and feed cards for staff. Its public URLs redirect to Trending. The December 8 issue does not take a number in this series.
 
-Up to three Hidden Gems slots are available to qualifying projects under 100 stars. A small project can also lead. Earlier features are checked across the published archive. Up to two can return with a fresh qualifying release. Previews, drafts and short runner-up links do not consume a project's first feature.
+### Handing off Edition 10
+
+Keep automatic publication disabled for this series during the handoff. The existing Dagu job keeps its name and Thursday schedule. Its generator always submits for review. Check for a duplicate submission from the old writer before approving an issue.
+
+The [edited December 17 issue](editions/github-trending-2026-12-17.json) keeps twelve projects from the original issue and adds DeskDive. Its historical star gains come from the Smuse snapshot. Future runs collect repository state at review time and cannot reconstruct historical gains from those totals.
+
+```sh
+uv run python manage.py stage_github_trending research/editions/github-trending-2026-12-17.json --dry-run
+uv run python manage.py stage_github_trending research/editions/github-trending-2026-12-17.json
+```
+
+The first command validates the content locally. The second requires the numbered archive and checks the date and edition number before staging. Approval updates the same digest and feed card, preserving the URL and first publication time. An unnumbered catch-up preceded Edition 1, so use the number from the payload or title. December 24 follows Edition 10 as Edition 11. A generated draft cannot supersede a pending editor submission.
+
+### Choosing projects
+
+The edition date is the last of seven UTC calendar days by default. The December 8 issue showed the value of actionable upgrade notes. Preserve which interfaces changed, what still works and one check a reader can run. Use a short note when a full decision card would repeat the story. Separate commits from published releases.
+
+The scheduled command searches public AI repositories, including new projects with fewer than 100 stars. A push gets a project inspected. Automated selection requires an AI signal and a repository creation, stable release or linked discussion in the edition window. Ranking uses technical evidence, the event, release details and independent discussions, with optional Jev review. These signals indicate editorial relevance. They cannot prove adoption.
+
+Jev and the writer receive the same release excerpt, capped at 900 characters. For long notes the collector can reserve space for a later upgrade instruction that mentions a flag or code identifier. The writer gets only current discussions. Earlier discussions remain in the research record.
+
+Trending, Morning Digest, optional healthcare triage and HackerStack share the [pinned Jev version](../rohans_weblog/jev.py). To compare future GitHub runs, check each finding’s `jev_model`, `signal` and `novelty` together. An empty `jev_model` means the score has no recorded Jev version. Existing newsletter scores remain cached unless you use `--rescore`.
+
+Up to three Hidden Gems slots are available to qualifying projects under 100 stars. A small project can also lead. When candidates in the same group tie before inspection, their discovery order determines which get a README and release lookup first. Earlier features are checked across the published archive. Up to two can return with a fresh qualifying release. Previews, drafts and short runner-up links do not consume a project's first feature.
 
 The default is ten features plus up to two short radar links. Sections without a suitable story are omitted. Inspect the output without creating an edition or calling the writing models with `uv run python manage.py generate_github_roundup --dry-run --skip-jev --no-llm`. This still reads GitHub. Look at warnings and the API budget before interpreting a short issue.
 
-Browse editions at `/digests/github-weekly/`, search projects at `/digests/github-weekly/projects/` or follow topics at `/digests/github-weekly/topics/`. The archive index is populated by migration and maintained when an edition is saved. Use normal publishing actions so changes update the archive and feed together.
+Browse editions at `/digests/github-trending/`, search projects at `/digests/github-trending/projects/` or follow topics at `/digests/github-trending/topics/`. The archive index is maintained when an edition is saved. Use normal publishing actions so changes update the archive and feed together.
 
-## Medical Weekly
+## AI in Healthcare
+
+This series uses the existing `medical-weekly` review process. Start with a decision a care team or health system faces. Describe who did the work, the comparison, the measured outcome and what remains unknown. Pair it with a local measure, a responsible person and an action. Keep editorial proposals distinct from study results.
+
+Use newsletters as leads. Link to the primary paper and keep any public interviews or repositories in the optional `reading` list. Never put inbox links, subscriber identifiers or private mail in an edition. Each story can supply its own `heading`, `kicker` and `action`. The edition supports a `lede` and `through_line`.
+
+Optional `--triage` on collection sends only the public study title to Jev. The two suggestions identify a likely reader and a question to investigate. An unavailable key or failed suggestion leaves the citation available for manual review. These labels have no effect on selection, medical claims or publication.
 
 Collection and drafting are manual. There is no scheduled medical job, automated selection or automatic publication. The command retrieves public citation metadata by identifier from [PubMed](https://www.ncbi.nlm.nih.gov/sites/books/NBK25499/) and [ClinicalTrials.gov](https://clinicaltrials.gov/data-api/api). Registry outcome names describe what a study measured. Verify the actual results and the story's interpretation against the underlying research before approval.
 

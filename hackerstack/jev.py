@@ -16,11 +16,10 @@ from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from rohans_weblog.jev import JEV_ENDPOINT as ENDPOINT, JEV_MODEL as MODEL
+
 from .models import CATEGORIES, KINDS
 
-ENDPOINT = "https://api.typesafe.ai/v1/systemone"
-# A pinned version: thresholds are tuned against it, and `jev-latest` moves with releases.
-MODEL = "jev-1.14.0"
 MODEL_PREFIX = "jev-"
 MAX_ATTEMPTS = 5
 

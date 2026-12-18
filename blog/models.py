@@ -113,6 +113,11 @@ class Bookmark(models.Model):
 class FeedItem(models.Model):
     """Feed item for microblog/tumblelog: links, notes, and code snippets."""
 
+    @classmethod
+    def public(cls):
+        """Keep archived digest mirrors available in admin only."""
+        return cls.objects.exclude(digest__series__is_active=False)
+
     CONTENT_TYPE_CHOICES = [
         ("link", "Link"),
         ("note", "Note"),

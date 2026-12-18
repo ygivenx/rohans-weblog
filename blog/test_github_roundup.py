@@ -268,7 +268,7 @@ class DiscoveryAndWatchlistTests(TestCase):
                 MAX_GITHUB_BOOLEAN_OPERATORS,
                 f"Query exceeded GitHub Boolean operator limit: {q}",
             )
-            self.assertRegex(q, r"(created|pushed):2026-11-29\.\.2026-12-06")
+            self.assertRegex(q, r"(created|pushed):2026-11-30\.\.2026-12-06")
             self.assertIn("..2026-12-06", q)
             self.assertIn("archived:false", q)
             self.assertIn("fork:false", q)
@@ -862,7 +862,7 @@ class SubstanceRankingAndMemoryTests(TestCase):
             series=series,
             external_id="2026-11-26",
             status=Digest.STATUS_PUBLISHED,
-            title="GitHub Weekly Roundup — November 26, 2026",
+            title="GitHub AI Trending — November 26, 2026",
             digest_date=date(2026, 11, 26),
             body_md="- [acme/repeat-patch](https://github.com/acme/repeat-patch)",
             payload_json={
@@ -891,7 +891,7 @@ class SubstanceRankingAndMemoryTests(TestCase):
             series=series,
             external_id="2026-12-20",
             status=Digest.STATUS_PUBLISHED,
-            title="GitHub Weekly Roundup — December 20, 2026",
+            title="GitHub AI Trending — December 20, 2026",
             digest_date=date(2026, 12, 20),
             body_md="- [acme/in-future-edition](https://github.com/acme/in-future-edition)",
             payload_json={
@@ -1085,7 +1085,7 @@ class SubstanceRankingAndMemoryTests(TestCase):
         series = ensure_github_series()
         prior, _ = submit_digest(
             series=series,
-            title="GitHub Weekly Roundup — November 29, 2026",
+            title="GitHub AI Trending — November 29, 2026",
             digest_date=date(2026, 11, 29),
             edition_headline="Prior Edition",
             edition_number=1,
@@ -1589,7 +1589,7 @@ class GroundingSynthesisJevAndDossierTests(TestCase):
         )
         self.assertNotIn("Total Stars", ticker_names)
         self.assertIn("Last 7 Days", label)
-        self.assertIn("Nov 29", label)
+        self.assertIn("Nov 30", label)
         self.assertIn("Dec 6, 2026", label)
 
     def test_watchlist_hard_cap_keeps_majority_last_7_days_new_repos(self):
@@ -1597,11 +1597,11 @@ class GroundingSynthesisJevAndDossierTests(TestCase):
 
         self.assertEqual(
             format_roundup_title(date(2026, 12, 8), since_days=7),
-            "GitHub Weekly Roundup \u2014 Dec 1\u20138, 2026",
+            "GitHub AI Trending \u2014 Dec 2\u20138, 2026",
         )
         self.assertEqual(
             format_roundup_title(date(2026, 12, 6), since_days=7),
-            "GitHub Weekly Roundup \u2014 Nov 29 \u2013 Dec 6, 2026",
+            "GitHub AI Trending \u2014 Nov 30 \u2013 Dec 6, 2026",
         )
         cands = []
         # 5 high-scoring established watchlist releases spread across sections
@@ -1740,6 +1740,10 @@ class HackerStackCorroborationTests(TestCase):
         selected, runner_ups = select_repos_with_runner_ups(pool, max_items=10)
         self.assertNotIn("lists/awesome-agents", [r.canonical_key for r in selected])
         self.assertNotIn("lists/awesome-agents", [r.canonical_key for r in runner_ups])
+        # The research record can retain historical context without citing it this week.
+        payload = build_deterministic_payload(selected, digest_date="2026-12-06")
+        self.assertIn("420001", json.dumps(payload))
+        self.assertNotIn("2026-10-10", json.dumps(payload))
 
 
 @override_settings(STORAGES=TEST_STORAGES)
@@ -1782,6 +1786,7 @@ class PipelineTemplateAndCommandTests(TestCase):
         self.assertEqual(run.revision.pk, res1["revision_id"])
         self.assertEqual(run.findings.filter(selected=True).count(), res1["selected"])
         self.assertIn("event_timestamp", run.findings.first().evidence)
+        self.assertEqual(run.findings.first().evidence["jev_model"], "")
         self.assertNotIn("token", run.options)
         self.assertEqual(res1["status"], "submitted")
         self.assertEqual(res1["llm_used"], False)
@@ -1828,11 +1833,12 @@ class PipelineTemplateAndCommandTests(TestCase):
         self.assertEqual(series.name, GITHUB_SERIES_NAME)
         self.assertEqual(series.description, GITHUB_SERIES_DESCRIPTION)
 
-        # Turn on auto_publish -> old draft now fails policy verification; new edition publishes
+        # The old intake policy cannot bypass editorial review of generated editions.
         series.auto_publish = True
         series.save(update_fields=["auto_publish"])
-        with self.assertRaises(GitHubRoundupError):
-            verify_github_roundup_edition("2026-11-15")
+        self.assertEqual(
+            verify_github_roundup_edition("2026-11-15")["revision_state"], "pending"
+        )
 
         p_disc2, p_wl2, p_enr2 = self._mock_pipeline_calls(
             _sample_candidates(2026, 12, 10)
@@ -1853,10 +1859,11 @@ class PipelineTemplateAndCommandTests(TestCase):
             )
 
         self.assertEqual(res2["edition_number"], 2)
-        self.assertEqual(res2["digest_status"], Digest.STATUS_PUBLISHED)
-        self.assertEqual(FeedItem.objects.count(), 1)
+        self.assertEqual(res2["digest_status"], Digest.STATUS_DRAFT)
+        self.assertEqual(res2["revision_state"], "pending")
+        self.assertFalse(FeedItem.objects.exists())
         verified2 = verify_github_roundup_edition("2026-12-10")
-        self.assertEqual(verified2["status"], Digest.STATUS_PUBLISHED)
+        self.assertEqual(verified2["status"], Digest.STATUS_DRAFT)
 
     def test_enrichment_reorders_triage_and_enriches_memory_replacements(self):
         series = ensure_github_series()
@@ -2005,6 +2012,7 @@ class PipelineTemplateAndCommandTests(TestCase):
             )
 
         gh_digest = Digest.objects.get(pk=res["digest_id"])
+        publish_digest(gh_digest)
         gh_resp = self.client.get(gh_digest.get_absolute_url())
         self.assertEqual(gh_resp.status_code, 200)
         # GitHub-only root class and decision card markup
@@ -2032,7 +2040,7 @@ class PipelineTemplateAndCommandTests(TestCase):
         # Legacy GitHub Weekly edition WITHOUT repo_meta still renders normally
         legacy_gh, _ = submit_digest(
             series=gh_series,
-            title="GitHub Weekly Roundup — November 1, 2026",
+            title="GitHub AI Trending — November 1, 2026",
             digest_date="2026-11-01",
             edition_headline="Legacy Edition",
             edition_number=1,
@@ -2198,7 +2206,7 @@ class PipelineTemplateAndCommandTests(TestCase):
             )
 
         output = run_out.getvalue()
-        self.assertIn("GitHub Weekly Roundup created", output)
+        self.assertIn("GitHub AI Trending created", output)
         self.assertIn("acme/agent-orchestrator", output)
         self.assertIn("Headline:", output)
         self.assertTrue(Series.objects.filter(slug=GITHUB_SERIES_SLUG).exists())

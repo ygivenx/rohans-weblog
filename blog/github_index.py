@@ -1,4 +1,4 @@
-"""Extract public project mentions from current and legacy GitHub Weekly editions."""
+"""Extract public project mentions from current and legacy GitHub AI Trending editions."""
 
 import re
 from urllib.parse import urlsplit
@@ -94,9 +94,11 @@ def mention_rows(payload, body):
                 )[:100],
             )
     if not rows and not payload.get("sections"):
-        head = re.split(r"(?im)^##\s+(?:Also\b|On My Radar\b)", body or "", maxsplit=1)[
-            0
-        ]
+        head = re.split(
+            r"(?im)^(?:##\s+(?:Also\b|On My Radar\b)|\s*\**Filtered out\b)",
+            body or "",
+            maxsplit=1,
+        )[0]
         for url in re.findall(
             r"https?://(?:www\.)?github\.com/[\w.-]+/[\w.-]+", head, re.I
         ):
@@ -122,7 +124,7 @@ def sync_mentions(sender, instance, raw, using, update_fields, **kwargs):
     mentions = GitHubMention.objects.using(using)
     with transaction.atomic(using=using):
         mentions.filter(digest_id=instance.pk).delete()
-        if instance.status == "published" and instance.series.slug == "github-weekly":
+        if instance.status == "published" and instance.series.slug == "github-trending":
             mentions.bulk_create(
                 [
                     GitHubMention(digest_id=instance.pk, **record)

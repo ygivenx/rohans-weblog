@@ -93,17 +93,20 @@ Three steps improve descriptions, topics and labels. None of them guesses from k
    non-public IPs on every redirect hop, and reads at most 150 KB. It resumes where it
    stopped; `--retry-failed` retries timeouts and 429/5xx. A fetched description replaces
    the placeholder text unless an editor changed it.
-2. `review_pages` sends one request per fetched page to Jev (TypeSafe AI, pinned model
-   `jev-1.14.0`) with three questions answered together: P(on-topic), best topic (12
-   options) and kind of resource (7 options). The key is read from `JEV_API_KEY` only.
+2. `review_pages` sends one request per fetched page to TypeSafe AI's
+   [`jev-1.16.0`](https://typesafe.ai/blog/jev-1-16). The model estimates P(on-topic),
+   picks the best topic (12 options) and classifies the resource (7 options).
+   The key is read from `JEV_API_KEY` only.
    Without it, `ANTHROPIC_API_KEY` selects the Claude Haiku 5.5 fallback; with neither the
-   step is skipped. `--include-reviewed` re-reviews pages another model reviewed (resumable),
+   step is skipped. `--include-reviewed` includes pages reviewed by other providers.
+   Existing Jev verdicts keep their original model version, including after an upgrade.
    `--dry-run` prints verdicts and agreement with earlier ones without saving, and
    `--sample-seed N` shuffles the selection.
-3. Decisions come from thresholds (in `review.py`, tuned on a labelled sample): P < 0.30
-   hides the link (balanced); P >= 0.50 marks it on-topic; between the two it is "uncertain"
-   and stays visible with its keyword topic. The refined topic is used only when the link is
-   on-topic and topic confidence >= 0.50; the kind label changes only at confidence >= 0.60
+3. The thresholds in `review.py` were tuned on a labelled sample with Jev 1.14.
+   They are unchanged for 1.16 pending a new evaluation. P < 0.30 hides the link and
+   P >= 0.50 marks it on-topic. A link between the two is "uncertain" and stays visible
+   with its keyword topic. The refined topic is used only when the link is on-topic
+   and topic confidence >= 0.50. The kind label changes only at confidence >= 0.60
    and never for editor-curated links (the freshness half-life follows the new kind unless it
    was tuned by hand). The raw probability is stored (`llm_score`) so thresholds can be
    re-tuned without re-calling the model.

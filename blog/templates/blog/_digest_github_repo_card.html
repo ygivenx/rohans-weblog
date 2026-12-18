@@ -12,7 +12,7 @@
         {% elif rm.pushed_date %}
         <span class="dg-gh-pill dg-gh-pill-push">Pushed {{ rm.pushed_date }}</span>
         {% endif %}
-        <span class="dg-gh-pill">{{ rm.stars }} stars at review</span>
+        {% if rm.stars != None %}<span class="dg-gh-pill">{{ rm.stars }} stars at review</span>{% endif %}
     </div>
 
     {% if rm.what_changed or rm.stack_fit or rm.adopt_when or rm.skip_caveat %}

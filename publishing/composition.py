@@ -32,6 +32,7 @@ def submit_digest(
     source="api",
     agent=None,
     strict=False,
+    require_review=False,
 ):
     """
     Validate, clean and upsert a Digest. Returns (digest, created).
@@ -123,6 +124,6 @@ def submit_digest(
         "agent_id": agent.pk if agent else None,
     }
     try:
-        return stage(series_obj, external_id, snapshot)
+        return stage(series_obj, external_id, snapshot, require_review=require_review)
     except ValueError as exc:
         raise IntakeError(str(exc)) from exc

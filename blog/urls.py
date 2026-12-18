@@ -1,4 +1,5 @@
-from django.urls import path
+from django.urls import path, re_path
+from django.views.generic import RedirectView
 from . import github_archive, views
 
 app_name = "blog"
@@ -6,26 +7,41 @@ app_name = "blog"
 urlpatterns = [
     path("", views.feed_list, name="index"),
     path("digests/", views.digest_index, name="digest_index"),
+    # Weekly was a separate archive. Its dates do not match the numbered editions.
+    re_path(
+        r"^digests/github-weekly/projects/.*$",
+        RedirectView.as_view(
+            pattern_name="blog:github_projects", permanent=True, query_string=True
+        ),
+    ),
+    re_path(
+        r"^digests/github-weekly/topics/.*$",
+        RedirectView.as_view(pattern_name="blog:github_topics", permanent=True),
+    ),
+    re_path(
+        r"^digests/github-weekly/(?:[-\w]+/)?$",
+        RedirectView.as_view(url="/digests/github-trending/", permanent=True),
+    ),
     path(
-        "digests/github-weekly/projects/",
+        "digests/github-trending/projects/",
         github_archive.archive,
         {"mode": "projects"},
         name="github_projects",
     ),
     path(
-        "digests/github-weekly/projects/<str:owner>/<str:project>/",
+        "digests/github-trending/projects/<str:owner>/<str:project>/",
         github_archive.archive,
         {"mode": "project"},
         name="github_project",
     ),
     path(
-        "digests/github-weekly/topics/",
+        "digests/github-trending/topics/",
         github_archive.archive,
         {"mode": "topics"},
         name="github_topics",
     ),
     path(
-        "digests/github-weekly/topics/<slug:topic>/",
+        "digests/github-trending/topics/<slug:topic>/",
         github_archive.archive,
         {"mode": "topic"},
         name="github_topic",

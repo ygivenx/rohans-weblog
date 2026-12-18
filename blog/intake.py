@@ -731,7 +731,7 @@ _VALID_LICENSE_CLASSES = {
 
 
 def _normalize_repo_meta(raw_meta, field_prefix):
-    """Validate and preserve optional GitHub Weekly `repo_meta` practitioner metadata."""
+    """Validate and preserve optional repository details for GitHub AI Trending."""
     if not isinstance(raw_meta, dict) or not raw_meta:
         return None
 
@@ -842,7 +842,7 @@ def _normalize_repo_meta(raw_meta, field_prefix):
         "weekly_date": _clean_str("weekly_date", 10),
         "weekly_event": _clean_str("weekly_event", 32),
         "why_now": _clean_str("why_now", 180),
-        "stars": _clean_int("stars"),
+        "stars": _clean_int("stars") if raw_meta.get("stars") is not None else None,
         "forks": _clean_int("forks"),
         "avg_stars_per_day": _clean_float("avg_stars_per_day"),
         "age_days": _clean_int("age_days"),

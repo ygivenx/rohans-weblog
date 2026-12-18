@@ -10,6 +10,7 @@ from blog.models import Digest, FeedItem, Series
 from blog.testing import TEST_STORAGES
 from research.models import ResearchRun, ResearchSource
 from research.pipelines.medical import collect_sources, stage_medical
+from rohans_weblog.jev import JEV_MODEL
 from .explainers import validate_spec
 from .models import DigestRevision, VisualExplainer
 from .revisions import review
@@ -56,6 +57,95 @@ class MedicalReviewTests(TestCase):
     def submit(self):
         result = stage_medical(replay=self.sources, bundle=self.bundle)
         return DigestRevision.objects.get(pk=result["revision_id"])
+
+    def test_reader_suggestions_send_only_public_title_and_never_select_or_publish(
+        self,
+    ):
+        row = {
+            "kind": "pubmed",
+            "identifier": "12345",
+            "title": "AI scribe workload",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/12345/",
+            "evidence": {"journal": "Test journal"},
+        }
+        with (
+            patch.dict("os.environ", {"JEV_API_KEY": "test"}),
+            patch("research.pipelines.medical.collect", return_value=[row]),
+            patch(
+                "research.pipelines.medical._http_post_json_with_backoff",
+                return_value={
+                    "answers": {
+                        "reader": {"choice": "clinician"},
+                        "decision": {"choice": "time"},
+                    }
+                },
+            ) as api,
+        ):
+            result = collect_sources(identifiers=["12345"], use_jev=True)
+        sent = api.call_args.args[1]
+        self.assertEqual(sent["state"], {"public_study_title": row["title"]})
+        self.assertEqual(sent["model"], JEV_MODEL)
+        finding = ResearchRun.objects.get(pk=result["run_id"]).findings.get()
+        self.assertEqual(
+            finding.evidence["reading_suggestion"],
+            {"reader": "clinician", "decision": "time", "jev_model": JEV_MODEL},
+        )
+        self.assertFalse(Digest.objects.exists())
+
+    def test_bad_reading_suggestion_preserves_citation(self):
+        row = {
+            "kind": "pubmed",
+            "identifier": "12345",
+            "title": "AI and care",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/12345/",
+            "evidence": {},
+        }
+        with (
+            patch.dict("os.environ", {"JEV_API_KEY": "test"}),
+            patch("research.pipelines.medical.collect", return_value=[row]),
+            patch(
+                "research.pipelines.medical._http_post_json_with_backoff",
+                return_value={"answers": {"reader": {"choice": "other"}}},
+            ),
+        ):
+            result = collect_sources(identifiers=["12345"], use_jev=True)
+        self.assertTrue(result["warnings"])
+        self.assertEqual(result["sources"], [{"id": "12345", "title": "AI and care"}])
+        self.assertEqual(
+            ResearchRun.objects.get(pk=result["run_id"]).findings.count(), 1
+        )
+
+    def test_healthcare_edition_context_is_supplemental_to_the_primary_study(self):
+        self.bundle.update(lede="Follow the work.", through_line="Measure review time.")
+        story = self.bundle["stories"][0]
+        story.update(
+            heading="The inbox",
+            kicker="Study design",
+            action="Check the review time.",
+            reading=[
+                {
+                    "name": "Example",
+                    "url": "https://example.org/reading?utm_source=test",
+                }
+            ],
+        )
+        rev = self.submit()
+        self.assertEqual(rev.digest.series.name, "AI in Healthcare")
+        payload = rev.snapshot["payload_json"]
+        self.assertEqual(payload["edition_number"], 1)
+        self.assertEqual(payload["lede"], self.bundle["lede"])
+        section = payload["sections"][0]
+        self.assertEqual(section["heading"], "The inbox")
+        item = section["items"][0]
+        self.assertEqual(item["why_it_matters"], story["action"])
+        self.assertEqual(item["sources"][0]["url"], item["url"])
+        self.assertEqual(item["sources"][1]["url"], "https://example.org/reading")
+        review(rev, self.editor, approve=True)
+        self.bundle["date"] = "2026-03-10"
+        self.assertEqual(self.submit().snapshot["payload_json"]["edition_number"], 2)
+        story["reading"][0]["url"] = "https://mail.google.com/mail/u/0/"
+        with self.assertRaisesMessage(ValueError, "public reading link"):
+            self.submit()
 
     def test_review_preview_and_replacement(self):
         rev = self.submit()

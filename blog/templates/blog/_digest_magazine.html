@@ -1,4 +1,4 @@
-{% load outbound_links %}<article class="dg-magazine{% if digest.series.slug == 'github-weekly' %} dg-github-weekly{% endif %}">
+{% load outbound_links %}<article class="dg-magazine{% if digest.series.slug == 'github-trending' %} dg-github-weekly{% endif %}">
     <!-- ================= Masthead ================= -->
     <div class="dg-masthead">
         <div class="dg-dateline">
@@ -30,7 +30,7 @@
         {% endif %}
     </div>
 
-    {% if digest.series.slug == 'github-weekly' and not revision %}
+    {% if digest.series.slug == 'github-trending' and not revision %}
         {% include 'blog/_github_nav.html' %}
     {% endif %}
 
@@ -121,7 +121,7 @@
                     {% endfor %}
                 </div>
 
-                {% if digest.series.slug == 'github-weekly' and item.repo_meta %}
+                {% if item.repo_meta and digest.series.slug == 'github-trending' %}
                     {% include 'blog/_digest_github_repo_card.html' %}
                 {% endif %}
 

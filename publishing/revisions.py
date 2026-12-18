@@ -44,7 +44,7 @@ def save_snapshot(digest, snapshot):
     digest.tags.set(tags)
 
 
-def stage(series, external_id, snapshot):
+def stage(series, external_id, snapshot, *, require_review=False):
     """Caller holds the series lock, including on a concurrent first submission."""
     run = current_run()
     if series.slug == MEDICAL and (not run or run.pipeline != MEDICAL):
@@ -75,7 +75,12 @@ def stage(series, external_id, snapshot):
                 "tags": list(digest.tags.values_list("name", flat=True)),
             },
         )
-    auto = series.auto_publish and series.slug != MEDICAL and (created or live)
+    auto = (
+        not require_review
+        and series.auto_publish
+        and series.slug != MEDICAL
+        and (created or live)
+    )
     if not live or auto:
         save_snapshot(digest, snapshot)
     digest.revisions.filter(state="pending").update(state="superseded")

@@ -637,7 +637,7 @@ class MonetizationTests(TestCase):
         )
 
     @patch("blog.morning_digest.synthesize_with_openai")
-    @patch("blog.morning_digest.score_candidate_with_jev")
+    @patch("blog.morning_digest._http_post_json_with_backoff")
     @patch("blog.morning_digest.fetch_newsletters_from_gmail")
     def test_morning_digest_jev_triage_dedupe_and_grounding(
         self, mock_fetch, mock_jev, mock_openai
@@ -646,7 +646,9 @@ class MonetizationTests(TestCase):
 
         from django.utils import timezone
 
-        from .models import Digest, Series
+        from rohans_weblog.jev import JEV_MODEL
+
+        from .models import Digest, NewsletterEmail, Series
         from .morning_digest import (
             enforce_grounded_urls,
             prepare_story_text,
@@ -696,30 +698,17 @@ class MonetizationTests(TestCase):
             ],
         }
 
-        def fake_jev(candidate, api_key):
-            from django.utils import timezone
-
-            from .models import NewsletterEmail
-
-            if "Promo" in candidate.sender:
-                candidate.p_signal = 0.12
-                candidate.p_novelty = 0.1
-                candidate.section = "finance"
-            else:
-                candidate.p_signal = 0.92
-                candidate.p_novelty = 0.88
-                candidate.section = "ai"
-                candidate.depth = "feature"
-            candidate.already_scored = True
-            if candidate.email_pk:
-                NewsletterEmail.objects.filter(pk=candidate.email_pk).update(
-                    jev_section=candidate.section,
-                    jev_signal=candidate.p_signal,
-                    jev_novelty=candidate.p_novelty,
-                    jev_depth=candidate.depth,
-                    jev_scored_at=timezone.now(),
-                )
-            return candidate
+        def fake_jev(endpoint, payload, **kwargs):
+            self.assertEqual(payload["model"], JEV_MODEL)
+            promo = "Promo" in payload["state"]["sender"]
+            return {
+                "answers": {
+                    "signal": {"noul": 0.12 if promo else 0.92},
+                    "novelty": {"noul": 0.1 if promo else 0.88},
+                    "section": {"choice": "finance" if promo else "ai"},
+                    "depth": {"choice": "brief" if promo else "feature"},
+                }
+            }
 
         mock_jev.side_effect = fake_jev
         mock_openai.return_value = {
@@ -753,6 +742,10 @@ class MonetizationTests(TestCase):
         self.assertEqual(run.revision.pk, result["revision_id"])
         self.assertEqual(run.findings.filter(selected=True).count(), 1)
         self.assertNotIn("body", run.findings.first().evidence)
+        self.assertEqual(
+            run.findings.get(selected=True).evidence["jev_model"], JEV_MODEL
+        )
+        self.assertEqual(NewsletterEmail.objects.filter(jev_model=JEV_MODEL).count(), 2)
         self.assertEqual(result["sync"]["created"], 3)
         self.assertEqual(result["candidates"], 2)  # m1 + m2 merged into 1
         self.assertEqual(result["selected"], 1)  # promo filtered out by Jev
@@ -767,14 +760,22 @@ class MonetizationTests(TestCase):
         self.assertIn("## AI", digest.body_md)
         self.assertIn("## The through-line", digest.body_md)
 
-        # Second run with cached Jev scores does not re-call Jev
+        # A model upgrade does not automatically spend requests on cached scores.
+        NewsletterEmail.objects.filter(jev_model=JEV_MODEL).update(
+            jev_model="jev-1.14.0"
+        )
         mock_jev.reset_mock()
         with patch.dict("os.environ", {"JEV_API_KEY": "jev-test-key"}):
             res2 = run_morning_digest_pipeline(
                 since_days=1, digest_date=tomorrow_iso, sync_gmail=False, dry_run=True
             )
+            rerun = run_morning_digest_pipeline(digest_date=today_iso, sync_gmail=False)
         self.assertEqual(res2["jev_called"], 0)
         mock_jev.assert_not_called()
+        cached_run = ResearchRun.objects.get(pk=rerun["run_id"])
+        self.assertEqual(
+            cached_run.findings.get(selected=True).evidence["jev_model"], "jev-1.14.0"
+        )
 
         # URL grounding strips hallucinated URLs
         grounded = enforce_grounded_urls(

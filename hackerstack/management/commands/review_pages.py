@@ -47,7 +47,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--include-reviewed",
             action="store_true",
-            help="Jev: also re-review pages another model already reviewed (resumable)",
+            help="Jev: also re-review pages reviewed by other providers (resumable)",
         )
         parser.add_argument(
             "--dry-run", action="store_true", help="Jev: show verdicts, save nothing"

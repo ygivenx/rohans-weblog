@@ -1,0 +1,169 @@
+{
+  "date": "2026-12-17",
+  "edition_number": 10,
+  "headline": "Freefall hears you interrupt. DeskDive sees the second monitor.",
+  "lede": "Two desktop agents shipped version 0.3.0 less than an hour apart on Thursday. If you’re choosing one to try, start with the thing that goes wrong on your desk.",
+  "tags": [
+    "AI",
+    "Open Source"
+  ],
+  "top_stories": [
+    {
+      "title": "Freefall 0.3.0",
+      "blurb": "What happens to the next click when you say stop?"
+    },
+    {
+      "title": "Context Mode 2.2.21",
+      "blurb": "A shorter wait for the last failure in a long test log."
+    },
+    {
+      "title": "Which model finds the small project?",
+      "blurb": "A test for Nemotron and Jev."
+    }
+  ],
+  "sections": [
+    {
+      "heading": "The desktop test",
+      "items": [
+        {
+          "title": "Freefall 0.3.0",
+          "url": "https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0",
+          "kicker": "+9,108 stars in 24 hours",
+          "summary": "Freefall lets you talk to an agent that can see your screen and use the mouse. Its optional full-duplex mode keeps listening while it speaks. The developers say interrupting it stops both speech and running actions. They also warn that actions can lag by several seconds.",
+          "repo_meta": {
+            "full_name": "walidboulanouar/freefall",
+            "topic": "agents",
+            "release_tag": "v0.3.0",
+            "release_date": "2026-12-17",
+            "adopt_when": "Try it on a disposable document. Ask it to type three lines and interrupt it halfway through the first.",
+            "skip_caveat": "Watch the cursor after the voice goes quiet. If the next click still lands, keep the agent away from Send and Submit."
+          },
+          "depth": "feature",
+          "is_lead": true
+        },
+        {
+          "title": "DeskDive 0.3.0",
+          "url": "https://github.com/lymvista/DeskDive/releases/tag/v0.3.0",
+          "kicker": "macOS 14 and later",
+          "summary": "DeskDive adds multi-display capture through ScreenCaptureKit and smooths the pointer’s path between targets. The interesting question is whether you can follow a task as it crosses the gap between monitors.",
+          "repo_meta": {
+            "full_name": "lymvista/DeskDive",
+            "topic": "agents",
+            "release_tag": "v0.3.0",
+            "release_date": "2026-12-17",
+            "adopt_when": "Put a sample invoice on one display and a blank spreadsheet on the other. Ask it to copy the total into one cell.",
+            "skip_caveat": "If you have to stop and hunt for the pointer to confirm the destination, keep the task on one screen."
+          },
+          "depth": "feature",
+          "is_lead": false
+        }
+      ]
+    },
+    {
+      "heading": "Three releases worth a closer look",
+      "items": [
+        {
+          "title": "Context Mode 2.2.21",
+          "url": "https://github.com/mksglu/context-mode/releases/tag/v2.2.21",
+          "kicker": "+5,826 this week",
+          "summary": "The plugin keeps bulky tool output out of an agent’s immediate context. This update lets a hook respond before it finishes storing large results. Try a long test log and ask for the last failure. How soon can the agent find it?",
+          "depth": "brief"
+        },
+        {
+          "title": "HyperFrames 0.10.46",
+          "url": "https://github.com/heygen-com/hyperframes/releases/tag/v0.10.46",
+          "kicker": "about +11,000 this week",
+          "summary": "For teams rendering HTML into video, hidden pages now release off-screen decoders and the renderer limits simultaneous media probes. Retry a timeline that used to stall halfway through.",
+          "depth": "brief"
+        },
+        {
+          "title": "Ponytail 5.4.0",
+          "url": "https://github.com/DietrichGebert/ponytail/releases/tag/v5.4.0",
+          "kicker": "+6,805 this week",
+          "summary": "A project famous for telling agents to write less code now takes a ticket through a branch, a pull request and repeated reviews. I’d judge it by the size of the final diff and how much of it I’d keep.",
+          "depth": "brief"
+        }
+      ]
+    },
+    {
+      "heading": "Four shorter notes",
+      "items": [
+        {
+          "title": "Hermes Agent 1.0.6",
+          "url": "https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.6",
+          "summary": "Hermes Agent 1.0.6 fixes a case where phone pairing succeeded but push notifications never arrived. If setup stalled, the maintainers recommend retrying after the gateway updates.",
+          "depth": "brief"
+        },
+        {
+          "title": "LangBot 4.12.3",
+          "url": "https://github.com/langbot-app/LangBot/releases/tag/v4.12.3",
+          "summary": "LangBot 4.12.3 can turn a reply into an image. Useful for a table that falls apart in a chat window, less useful for a code sample someone needs to copy.",
+          "depth": "brief"
+        },
+        {
+          "title": "Salesforce Skills 1.75.0",
+          "url": "https://github.com/forcedotcom/sf-skills/releases/tag/1.75.0",
+          "summary": "Salesforce Skills 1.75.0 lists 17 new skills and one removal. If you pin a shared skill set, check which of your team’s workflows depend on that removed entry.",
+          "depth": "brief"
+        },
+        {
+          "title": "ARTEX 0.7.2 and Cloudflare’s audit skill",
+          "url": "https://github.com/BaaRai/ARTEX/releases/tag/v0.7.2",
+          "summary": "Both projects appeared on the trending list. When an audit flags a problem, can a reviewer trace the claim to evidence and see what still needs human confirmation?",
+          "depth": "brief",
+          "sources": [
+            {
+              "name": "Cloudflare’s audit skill",
+              "url": "https://github.com/cloudflare/security-audit-skill"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "heading": "From the commit log",
+      "dek": "These are changes to the source tree. A tagged release may follow.",
+      "items": [
+        {
+          "title": "OpenAI Plugins",
+          "url": "https://github.com/openai/plugins/commit/89a096c0a8e28ea159dac28ce1d2313b2045a5fa",
+          "summary": "OpenAI Plugins updated two example lockfiles. If you copied either example, check the versions a clean install actually resolves.",
+          "depth": "brief"
+        },
+        {
+          "title": "World Monitor",
+          "url": "https://github.com/koala73/worldmonitor/commit/fd7d15c20d500db04ead83c6d011b6ae7e1c5951",
+          "summary": "World Monitor separates publisher feed freshness from incident coverage. A quiet map and a stale feed can look identical.",
+          "depth": "brief"
+        },
+        {
+          "title": "MiniMax Code",
+          "url": "https://github.com/MiniMax-AI/minimax-code/commit/787f87af8420e55fb7f3c51e254db696e6eb3ab2",
+          "summary": "MiniMax Code now counts sessions across projects in one grouped query. The sidebar is where I’d look for the difference on a machine with hundreds of projects.",
+          "depth": "brief"
+        }
+      ]
+    },
+    {
+      "heading": "Model watch",
+      "items": [
+        {
+          "title": "Which model finds the small project?",
+          "depth": "feature",
+          "summary": "NVIDIA’s Nemotron 3.5 Decision offers downloadable weights for an 8B decision model. TypeSafe’s Jev 1.16 offers a hosted option with a two-year support commitment. I’d give both the same week of releases, hide the star counts and see which useful projects with fewer than 100 stars make the cut.",
+          "sources": [
+            {
+              "name": "NVIDIA’s Nemotron 3.5 Decision",
+              "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16"
+            },
+            {
+              "name": "TypeSafe’s Jev 1.16",
+              "url": "https://typesafe.ai/blog/jev-1-16"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "through_line": "I’d start with the interruption test. If an agent can keep clicking after I’ve changed my mind, a smoother pointer is the least of my worries.\n\nStar gains are from the December 17 Smuse snapshot. Daily and weekly figures cover different periods. The tests here are suggestions, and the release notes describe the maintainers’ claims."
+}

@@ -218,7 +218,8 @@ def feed_list(request):
     from itertools import groupby
 
     qs = (
-        FeedItem.objects.filter(daily_briefing__isnull=True)
+        FeedItem.public()
+        .filter(daily_briefing__isnull=True)
         .prefetch_related("tags")
         .order_by("-created_date")
     )
@@ -252,7 +253,7 @@ def feed_list(request):
 
 def feed_detail(request, slug):
     """Display a single feed item."""
-    item = get_object_or_404(FeedItem, slug=slug)
+    item = get_object_or_404(FeedItem.public(), slug=slug)
     item.body_html = render_markdown(item.body)
 
     return render(
@@ -277,7 +278,8 @@ def tag_detail(request, slug):
         TIL.objects.filter(tags=tag).prefetch_related("tags").order_by("-created_date")
     )
     feed_items = (
-        FeedItem.objects.filter(tags=tag, daily_briefing__isnull=True)
+        FeedItem.public()
+        .filter(tags=tag, daily_briefing__isnull=True)
         .prefetch_related("tags")
         .order_by("-created_date")
     )
@@ -687,6 +689,7 @@ def digest_detail(request, series_slug, slug):
     digest = get_object_or_404(
         Digest.objects.select_related("series").prefetch_related("tags"),
         series__slug=series_slug,
+        series__is_active=True,
         slug=slug,
         status=Digest.STATUS_PUBLISHED,
     )
@@ -695,7 +698,7 @@ def digest_detail(request, series_slug, slug):
         if isinstance(digest.payload_json, dict) and digest.payload_json.get("sections")
         else None
     )
-    if payload and series_slug == "github-weekly":
+    if payload and series_slug == "github-trending":
         link_stories(digest, payload)
     artwork = (
         get_featured_artwork(digest.digest_date)
@@ -855,7 +858,7 @@ def sponsor_page(request):
         stats = {
             "post_count": BlogPost.objects.filter(is_published=True).count(),
             "digest_count": Digest.objects.filter(
-                status=Digest.STATUS_PUBLISHED
+                status=Digest.STATUS_PUBLISHED, series__is_active=True
             ).count(),
             "hackerstack_count": Resource.objects.filter(is_active=True).count(),
             "subscriber_count": Subscriber.objects.filter(is_active=True).count(),

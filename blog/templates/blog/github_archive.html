@@ -1,8 +1,8 @@
 {% extends 'blog/base.html' %}
-{% block title %}{{ heading }} — GitHub Weekly{% endblock %}
+{% block title %}{{ heading }} — {{ series.name }}{% endblock %}
 {% block content %}
 <header class="gh-heading">
-    <p class="post-date"><a href="{{ series.get_absolute_url }}">GitHub Weekly</a></p>
+    <p class="post-date"><a href="{{ series.get_absolute_url }}">{{ series.name }}</a></p>
     <h1>{{ heading }}</h1>
     {% if repository_url %}<a href="{{ repository_url }}" rel="noopener">View on GitHub ↗</a>{% endif %}
 </header>

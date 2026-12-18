@@ -8,6 +8,8 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from rohans_weblog.jev import JEV_MODEL
+
 from .ingestion import (
     BudgetExceeded,
     CachedHNClient,
@@ -1353,7 +1355,7 @@ def jev_body(
     tokens=1000,
 ):
     return {
-        "model": "jev-1.14.0",
+        "model": JEV_MODEL,
         "answers": {
             "relevant": {"type": "noul", "noul": relevance},
             "topic": {
@@ -1412,7 +1414,7 @@ class JevClientTests(TestCase):
         with patch("hackerstack.jev.post", fake_post):
             jev.review(r, "k")
         payload = sent["payload"]
-        self.assertEqual(payload["model"], "jev-1.14.0")  # pinned, not jev-latest
+        self.assertEqual(payload["model"], "jev-1.16.0")  # pinned, not jev-latest
         self.assertEqual(payload["state"]["site"], "x.example")
         self.assertEqual(set(payload["questions"]), {"relevant", "topic", "kind"})
         self.assertEqual(payload["questions"]["relevant"]["type"], "noul")
@@ -1459,7 +1461,7 @@ class JevClientTests(TestCase):
         opener, calls = self.fake_urlopen([429, 529, jev_body()])
         with patch("hackerstack.jev.urlopen", opener):
             body = jev.post({"x": 1}, "SECRET-KEY", sleep=lambda s: None)
-        self.assertEqual(body["model"], "jev-1.14.0")
+        self.assertEqual(body["model"], JEV_MODEL)
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[0].get_header("Authorization"), "Bearer SECRET-KEY")
         self.assertNotIn(b"SECRET-KEY", calls[0].data)
@@ -1551,7 +1553,7 @@ class JevDecisionTests(TestCase):
         self.assertEqual((auto.kind, auto.half_life_days), ("news", HALF_LIVES["news"]))
         self.assertEqual(
             (auto.llm_model, auto.llm_relevant, auto.llm_score),
-            ("jev-1.14.0", True, 0.9),
+            (JEV_MODEL, True, 0.9),
         )
         tuned = Resource.objects.create(
             url="https://t.example/",
@@ -1631,7 +1633,7 @@ class JevReviewCommandTests(TestCase):
         a.refresh_from_db()
         b.refresh_from_db()
         self.assertEqual((a.llm_relevant, a.topic, a.kind), (True, "agents", "tool"))
-        self.assertEqual((b.llm_relevant, b.llm_model), (False, "jev-1.14.0"))
+        self.assertEqual((b.llm_relevant, b.llm_model), (False, JEV_MODEL))
         run = CollectionRun.objects.get(source="review")
         self.assertEqual((run.requests, run.records, run.status), (2, 2, "complete"))
         self.assertEqual(
@@ -1656,7 +1658,7 @@ class JevReviewCommandTests(TestCase):
         self.assertEqual([c[0] for c in calls], [gem.pk])
         gem.refresh_from_db()
         done.refresh_from_db()
-        self.assertEqual((gem.llm_model, gem.llm_relevant), ("jev-1.14.0", True))
+        self.assertEqual((gem.llm_model, gem.llm_relevant), (JEV_MODEL, True))
         self.assertEqual(done.llm_model, "jev-1.14.0")
 
     def test_dry_run_saves_nothing(self):
@@ -1800,7 +1802,7 @@ class SnapshotJevOverrideTests(TestCase):
             kind="tool", half_life_days=180, curated=True, **old
         )
         Resource.objects.filter(pk=already.pk).update(
-            kind="paper", llm_model="jev-1.14.0", llm_score=0.2, llm_relevant=False
+            kind="paper", llm_model=JEV_MODEL, llm_score=0.2, llm_relevant=False
         )
         load_snapshot(path)
         for r in (gem, tuned, curated, already):
@@ -1817,7 +1819,8 @@ class SnapshotJevOverrideTests(TestCase):
             (curated.kind, curated.llm_model), ("tool", "jev-1.14.0")
         )  # curated kind kept
         self.assertEqual(
-            (already.kind, already.llm_score), ("paper", 0.2)
+            (already.kind, already.llm_score, already.llm_model),
+            ("paper", 0.2, JEV_MODEL),
         )  # existing Jev verdict kept
 
 

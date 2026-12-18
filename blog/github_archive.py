@@ -1,4 +1,4 @@
-"""Reader-facing history, derived exclusively from live GitHub Weekly editions."""
+"""Reader-facing history, derived exclusively from live GitHub AI Trending editions."""
 
 from django.core.paginator import Paginator
 from django.db.models import Count, Max
@@ -17,7 +17,7 @@ def live_mentions():
     return GitHubMention.objects.filter(
         digest__status=Digest.STATUS_PUBLISHED,
         digest__series__is_active=True,
-        digest__series__slug="github-weekly",
+        digest__series__slug="github-trending",
     )
 
 
@@ -62,7 +62,7 @@ def link_stories(digest, payload):
 
 
 def archive(request, mode, owner="", project="", topic=""):
-    series = get_object_or_404(Series, slug="github-weekly", is_active=True)
+    series = get_object_or_404(Series, slug="github-trending", is_active=True)
     mentions = live_mentions()
     context = {"series": series, "mode": mode}
     if mode == "projects":

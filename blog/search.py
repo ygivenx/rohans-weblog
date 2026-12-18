@@ -143,7 +143,7 @@ def search_content(query, tag_slug=None):
         ],
     )
     feed_items = (
-        FeedItem.objects.filter(feed_filter).distinct().order_by("-created_date")
+        FeedItem.public().filter(feed_filter).distinct().order_by("-created_date")
     )
 
     briefing_filter = _build_combined_filter(
