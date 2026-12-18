@@ -117,6 +117,62 @@ class ApiTests(IntakeTestBase):
         )
         self.assertEqual(resp.status_code, 400)
 
+    def test_external_agents_never_auto_publish_even_when_series_auto_publish_true(
+        self,
+    ):
+        Series.objects.update(auto_publish=True)
+        resp = self.post(self.payload())
+        self.assertEqual(resp.status_code, 201)
+        data = resp.json()
+        self.assertEqual(data["status"], "draft")
+        self.assertEqual(data["revision_state"], "pending")
+        self.assertIsNone(data["url"])
+        self.assertFalse(FeedItem.objects.exists())
+
+        digest = Digest.objects.get(pk=data["id"])
+        self.assertEqual(self.client.get(digest.get_absolute_url()).status_code, 404)
+
+        # Even if published later, a subsequent agent push cannot overwrite live text directly
+        publish_digest(digest)
+        digest.refresh_from_db()
+        original_title = digest.title
+        resp2 = self.post(self.payload(title="Muse Overwrite Attempt"))
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(resp2.json()["revision_state"], "pending")
+        digest.refresh_from_db()
+        self.assertEqual(digest.title, original_title)
+        self.assertEqual(FeedItem.objects.count(), 1)
+
+    def test_external_agent_cannot_supersede_pending_editor_or_dagu_revision(self):
+        from research.models import ResearchRun
+        from publishing.models import DigestRevision
+
+        d, _ = submit_digest(
+            series=self.series,
+            title="Editor Edition",
+            digest_date="2026-11-06",
+            body="Curated body",
+            source="admin",
+            require_review=True,
+        )
+        resp = self.post(self.payload(title="Muse Competing Draft"))
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("External agents cannot supersede", resp.json()["error"])
+        self.assertEqual(d.revisions.filter(state="pending").count(), 1)
+        self.assertEqual(
+            d.revisions.get(state="pending").snapshot["title"], "Editor Edition"
+        )
+
+        # Also protect a pending internal Dagu ResearchRun revision
+        run = ResearchRun.objects.create(pipeline="github-trending", status="submitted")
+        DigestRevision.objects.filter(digest=d, state="pending").update(
+            run=run,
+            snapshot={**d.revisions.get(state="pending").snapshot, "source": "api"},
+        )
+        resp2 = self.post(self.payload(title="Muse Competing Draft 2"))
+        self.assertEqual(resp2.status_code, 400)
+        self.assertEqual(d.revisions.filter(state="pending").count(), 1)
+
 
 class PipelineTests(IntakeTestBase):
     def test_cleaning_strips_private_links_and_emails(self):

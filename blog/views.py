@@ -573,7 +573,7 @@ def newsletters_api(request):
 @csrf_exempt
 @require_POST
 def intake_api(request):
-    """POST /api/intake/ - authenticated agents submit Morning Digests as drafts."""
+    """POST /api/intake/ - external agents submit drafts for review; never auto-publish."""
     header = request.headers.get("Authorization", "")
     key = header[7:].strip() if header.lower().startswith("bearer ") else ""
     agent = authenticate_token(key)
@@ -617,6 +617,7 @@ def intake_api(request):
             source="api",
             agent=agent,
             strict=True,
+            require_review=True,
         )
     except IntakeError as exc:
         return JsonResponse({"ok": False, "error": str(exc)}, status=400)

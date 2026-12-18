@@ -1,6 +1,7 @@
 from datetime import date
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.text import slugify
 
@@ -75,8 +76,20 @@ def stage(series, external_id, snapshot, *, require_review=False):
                 "tags": list(digest.tags.values_list("name", flat=True)),
             },
         )
+    external_agent = snapshot.get("agent_id") is not None
+    if (
+        external_agent
+        and not created
+        and digest.revisions.filter(state="pending")
+        .filter(Q(run__isnull=False) | Q(snapshot__source="admin"))
+        .exists()
+    ):
+        raise ValueError(
+            "External agents cannot supersede a pending internal or editor revision"
+        )
     auto = (
         not require_review
+        and not external_agent
         and series.auto_publish
         and series.slug != MEDICAL
         and (created or live)

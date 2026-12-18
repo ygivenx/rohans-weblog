@@ -578,6 +578,10 @@ class MonetizationTests(TestCase):
         self.assertEqual(good.status_code, 201)
         data = good.json()
         self.assertEqual(data["series"], "morning-digest")
+        # External agents can never publish directly, even when auto_publish=True
+        self.assertEqual(data["status"], "draft")
+        self.assertEqual(data["revision_state"], "pending")
+        self.assertIsNone(data["url"])
         digest = Digest.objects.get(pk=data["id"])
         self.assertIn("## Model Releases", digest.body_md)
         self.assertIn(
@@ -585,6 +589,14 @@ class MonetizationTests(TestCase):
         )
         self.assertIn("> **Why it matters:** Raises the bar", digest.body_md)
         self.assertIn("<details>", digest.body_md)
+
+        # Still hidden from public /digests/ until approved/published
+        pre_pub = self.client.get(reverse("blog:digest_index"))
+        self.assertNotContains(pre_pub, "Morning Digest")
+
+        from .intake import publish_digest
+
+        publish_digest(digest)
 
         # Unified /digests/ page lists Morning Digest without duplicate Daily Intelligence Briefing
         index_resp = self.client.get(reverse("blog:digest_index"))
