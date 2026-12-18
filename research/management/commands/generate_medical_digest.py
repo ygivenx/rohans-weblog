@@ -18,10 +18,9 @@ from research.pipelines.medical_auto import (
 
 class Command(BaseCommand):
     help = (
-        "Discover temporal signals across email newsletters, NEJM/NEJM AI, Eric Topol, "
-        "Readwise bookmarked tweets/articles, Hacker News, PubMed, and ClinicalTrials.gov; "
-        "triage with Jev; and synthesize a high-depth AI in Healthcare & Clinical Research "
-        "Workflows edition for editorial review."
+        "Discover temporal signals across Readwise (reading, highlights, and bookmarked tweets), "
+        "email newsletters, and AI/tech clinical stories on Hacker News; triage with Jev; "
+        "and synthesize a high-depth AI in Healthcare & Clinical Research Workflows edition."
     )
 
     def add_arguments(self, parser):
@@ -54,9 +53,9 @@ class Command(BaseCommand):
             help="Use already-cached NewsletterEmail rows without syncing Gmail IMAP.",
         )
         parser.add_argument(
-            "--skip-rss",
+            "--include-rss",
             action="store_true",
-            help="Skip NEJM, NEJM AI, and Eric Topol (Ground Truths) RSS feeds.",
+            help="Opt in to NEJM, NEJM AI, and Eric Topol RSS feeds (off by default).",
         )
         parser.add_argument(
             "--skip-readwise",
@@ -69,14 +68,14 @@ class Command(BaseCommand):
             help="Skip HackerStack DB and Hacker News Algolia temporal search.",
         )
         parser.add_argument(
-            "--skip-pubmed",
+            "--include-pubmed",
             action="store_true",
-            help="Skip PubMed automated workflow search.",
+            help="Opt in to PubMed automated workflow search (off by default).",
         )
         parser.add_argument(
-            "--skip-trials",
+            "--include-trials",
             action="store_true",
-            help="Skip ClinicalTrials.gov automated workflow search.",
+            help="Opt in to ClinicalTrials.gov automated search (off by default).",
         )
         parser.add_argument(
             "--skip-jev",
@@ -123,11 +122,11 @@ class Command(BaseCommand):
                 min_signal=options["min_signal"],
                 use_newsletters=not options["skip_newsletters"],
                 sync_gmail=not options["no_sync_gmail"],
-                use_rss=not options["skip_rss"],
+                use_rss=options["include_rss"],
                 use_readwise=not options["skip_readwise"],
                 use_hackernews=not options["skip_hackernews"],
-                use_pubmed=not options["skip_pubmed"],
-                use_trials=not options["skip_trials"],
+                use_pubmed=options["include_pubmed"],
+                use_trials=options["include_trials"],
                 use_jev=not options["skip_jev"],
                 use_llm=not options["no_llm"],
                 model=options["model"],

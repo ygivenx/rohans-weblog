@@ -49,16 +49,13 @@ This series uses the `medical-weekly` review process and covers **both** clinica
 
 ### Automated weekly Dagu workflow
 
-The Monday job ([`dags/healthcare-ai-digest.yaml`](../dags/healthcare-ai-digest.yaml), `0 8 * * 1` Pacific) runs `generate_medical_digest`, scanning six strictly temporal channels inside the edition lookback window (`--days 7` by default):
+The Monday job ([`dags/healthcare-ai-digest.yaml`](../dags/healthcare-ai-digest.yaml), `0 8 * * 1` Pacific) runs `generate_medical_digest`, scanning three strictly temporal sources inside the edition lookback window (`--days 7` by default):
 
-1. **Email newsletters** (`NewsletterEmail` cached from Gmail, plus optional fresh sync)
-2. **NEJM, NEJM AI, and Eric Topol (Ground Truths)** dated RSS feeds
-3. **Readwise bookmarked tweets & Reader articles** (via v2 Export + v3 Reader APIs when `READWISE_TOKEN` is set; private `readwise.io/review/` URLs and tokens are never emitted)
-4. **Hacker News scrapes** (local `hackerstack` DB + live HN Algolia temporal search)
-5. **PubMed** multi-track workflow queries with full structured XML abstracts (`efetch`)
-6. **ClinicalTrials.gov v2** recently updated or results-posted workflow studies
+1. **Readwise** (Reader v3 saved articles/docs + v2 Export highlights & bookmarked tweets when `READWISE_TOKEN` is set; private `readwise.io/review/` URLs and tokens are never emitted)
+2. **Email newsletters** (`NewsletterEmail` cached from Gmail, plus fresh sync; private Gmail links and tracking redirects are stripped)
+3. **Hacker News** (local `hackerstack` DB + live HN Algolia temporal search filtered for AI/tech-centric clinical or medical stories)
 
-Signals appearing across multiple channels are merged and corroborated, previously published URLs/PMIDs/NCTs are deduplicated (allowing trials to return when results are newly posted), optional Jev triage scores strategic workflow depth, and OpenAI structured synthesis (with deterministic fallback) drafts each story with a `+ Go deeper` analysis and a validated `VisualExplainer`.
+PubMed, ClinicalTrials.gov, and public RSS feeds are off by default (available as opt-in flags). Signals appearing across multiple channels are merged and corroborated, previously published URLs are deduplicated, optional Jev triage scores strategic workflow depth, and OpenAI structured synthesis (with deterministic fallback) drafts each story with a `+ Go deeper` analysis and a validated `VisualExplainer`.
 
 Dagu runs auto-publish `medical-weekly` and `github-trending` once provenance and visual explainer validation succeed (`Series.auto_publish=True` can be toggled off anytime in Django Admin). External agents (`/api/intake/`) and manual editor staging (`medical_weekly --draft`, `stage_github_trending`) remain blocked from auto-publishing and still require staff approval in **Publishing → Digest revisions**.
 

@@ -316,69 +316,58 @@ class AutomatedMedicalPipelineTests(TestCase):
             published_at=datetime(2026, 12, 15, 12, 0, tzinfo=dt_timezone.utc),
         )
 
-    def test_end_to_end_pipeline_stages_verifies_and_passes_medical_approval(self):
+    def test_end_to_end_pipeline_uses_readwise_newsletters_and_hn_by_default(self):
         self._mock_sources()
-        pubmed_rows = [
-            {
-                "kind": "pubmed",
-                "identifier": "43001001",
-                "title": "Multicenter randomized evaluation of LLM-assisted clinical trial eligibility screening",
-                "url": "https://pubmed.ncbi.nlm.nih.gov/43001001/",
-                "evidence": {
-                    "journal": "NEJM AI",
-                    "date": "2026 Dec 15",
-                    "types": ["Randomized Controlled Trial"],
-                },
-            }
-        ]
-        trial_rows = [
-            {
-                "kind": "clinicaltrials",
-                "identifier": "NCT06123456",
-                "title": "Pragmatic Cluster Trial of AI Pharmacovigilance & Safety Signal Triage",
-                "url": "https://clinicaltrials.gov/study/NCT06123456",
-                "evidence": {
-                    "design": {
-                        "studyType": "INTERVENTIONAL",
-                        "enrollmentInfo": {"count": 450},
+        readwise_payload = {
+            "items": [
+                {
+                    "kind": "readwise_tweet",
+                    "identifier": "readwise_tweet:abc1234567890def",
+                    "title": "Why clinical trial EDC query automation cut SDV hours 30%",
+                    "url": "https://x.com/clinicalops/status/999000111",
+                    "observed_date": date(2026, 12, 16),
+                    "channel": "readwise_tweet",
+                    "citations": {"pmids": [], "ncts": [], "dois": []},
+                    "evidence": {
+                        "source_label": "Bookmarked tweet (@clinicalops)",
+                        "author": "@clinicalops",
+                        "saved_date": "2026-12-16",
+                        "temporal_basis": "Bookmarked tweet (@clinicalops) · 2026-12-16",
+                        "excerpt": "Multicenter clinical trial EDC query automation cut SDV monitoring hours 30% across 14 sites.",
                     },
-                    "results_posted": "2026-12-14",
-                    "last_update_posted": "2026-12-14",
-                    "overall_status": "COMPLETED",
-                    "sponsor": "Academic Trial Consortium",
-                    "brief_summary": "Randomized evaluation of AI adverse event coding and pharmacovigilance triage.",
-                    "registered_outcomes": [
-                        {"measure": "Time to validated ICSR safety escalation"}
-                    ],
                 },
-            }
-        ]
+                {
+                    "kind": "readwise_article",
+                    "identifier": "readwise_article:def1234567890abc",
+                    "title": "FDA Post-Deployment Monitoring Guidance for Clinical AI",
+                    "url": "https://www.fda.gov/drugs/ai-clinical-monitoring-2026",
+                    "observed_date": date(2026, 12, 17),
+                    "channel": "readwise_reader",
+                    "citations": {"pmids": [], "ncts": [], "dois": []},
+                    "evidence": {
+                        "source_label": "Readwise Reader",
+                        "saved_date": "2026-12-17",
+                        "temporal_basis": "Readwise Reader · 2026-12-17",
+                        "excerpt": "FDA governance and post-deployment drift monitoring expectations for health systems.",
+                    },
+                },
+            ],
+            "citations": {"pmids": [], "ncts": [], "dois": []},
+            "scanned": 2,
+        }
 
         with (
+            patch.dict("os.environ", {"READWISE_TOKEN": "test-rw-token"}),
             patch(
-                "research.pipelines.medical_auto.fetch_rss_feed_items",
-                return_value=[],
+                "research.pipelines.medical_auto.fetch_readwise_temporal_signals",
+                return_value=readwise_payload,
             ),
             patch(
                 "research.pipelines.medical_auto.search_pubmed",
-                side_effect=[["43001001"], [], []],
-            ),
-            patch(
-                "research.pipelines.medical_auto.pubmed", return_value=iter(pubmed_rows)
-            ),
-            patch(
-                "research.pipelines.medical_auto.fetch_pubmed_abstracts",
-                return_value={
-                    "43001001": {
-                        "abstract": "Across 12 trial sites (n=1,840), LLM eligibility screening reduced CRC screening time by 41%.",
-                        "doi": "10.1056/AIoa2600101",
-                    }
-                },
-            ),
+            ) as mock_pubmed,
             patch(
                 "research.pipelines.medical_auto.search_clinical_trials",
-                side_effect=[trial_rows, []],
-            ),
+            ) as mock_trials,
             patch(
                 "research.collectors.medical._get",
                 return_value={"hits": []},
@@ -388,11 +377,14 @@ class AutomatedMedicalPipelineTests(TestCase):
                 since_days=7,
                 max_items=4,
                 sync_gmail=False,
-                use_readwise=False,
                 use_jev=False,
                 use_llm=False,
                 digest_date=date(2026, 12, 18),
             )
+
+        # Default pipeline must NOT query PubMed or ClinicalTrials.gov
+        mock_pubmed.assert_not_called()
+        mock_trials.assert_not_called()
 
         self.assertEqual(result["status"], "submitted")
         self.assertEqual(result["revision_state"], "approved")
@@ -417,25 +409,12 @@ class AutomatedMedicalPipelineTests(TestCase):
         self.assertContains(resp, "Explain visually")
         self.assertContains(resp, "Clinical research workflows")
 
-        # Re-running on next week deduplicates previously published PMID/NCT/URLs
+        # Re-running deduplicates previously published Readwise/Newsletter/HN URLs
         with (
+            patch.dict("os.environ", {"READWISE_TOKEN": "test-rw-token"}),
             patch(
-                "research.pipelines.medical_auto.fetch_rss_feed_items", return_value=[]
-            ),
-            patch(
-                "research.pipelines.medical_auto.search_pubmed",
-                side_effect=[["43001001"], [], []],
-            ),
-            patch(
-                "research.pipelines.medical_auto.pubmed", return_value=iter(pubmed_rows)
-            ),
-            patch(
-                "research.pipelines.medical_auto.fetch_pubmed_abstracts",
-                return_value={},
-            ),
-            patch(
-                "research.pipelines.medical_auto.search_clinical_trials",
-                side_effect=[trial_rows, []],
+                "research.pipelines.medical_auto.fetch_readwise_temporal_signals",
+                return_value=readwise_payload,
             ),
             patch("research.collectors.medical._get", return_value={"hits": []}),
         ):
@@ -443,7 +422,6 @@ class AutomatedMedicalPipelineTests(TestCase):
                 since_days=14,
                 max_items=4,
                 sync_gmail=False,
-                use_readwise=False,
                 use_jev=False,
                 use_llm=False,
                 digest_date=date(2026, 12, 22),
@@ -560,6 +538,7 @@ class AutomatedMedicalPipelineTests(TestCase):
                 use_rss=False,
                 use_readwise=False,
                 use_hackernews=False,
+                use_pubmed=True,
                 use_trials=False,
                 use_jev=False,
                 use_llm=True,

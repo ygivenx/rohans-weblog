@@ -128,7 +128,8 @@ _VALIDATION_GOV_RE = re.compile(
     r"ai\s+governance|health[- ]system\s+governance|regulatory|fda|ema|ich[- ]gcp|"
     r"predetermined\s+change\s+control|external\s+validation|prospective\s+evaluation|"
     r"pragmatic\s+trial|silent\s+deployment|shadow\s+mode|safety\s+monitoring|"
-    r"adjudicat|hallucination|error\s+rate|omission|benchmark|evaluation\s+framework)\b",
+    r"adjudicat|hallucination|error\s+rate|omission|benchmark|evaluation\s+framework|"
+    r"radiolog|ct\s+report|clinical\s+ai\s+score|diagnostic\s+accuracy|fall\s+apart)\b",
     re.IGNORECASE,
 )
 
@@ -623,6 +624,8 @@ def _classify_and_score(candidates, *, ref_date, since_days):
                 "email_newsletter",
                 "nejm_ai_rss",
                 "eric_topol_rss",
+                "hackerstack_hn",
+                "hackernews_algolia",
             )
         )
         total_workflow_hits = cr_hits + cc_hits + vg_hits + ec_hits
@@ -1021,11 +1024,11 @@ def _discover_candidates(
     since_days,
     use_newsletters=True,
     sync_gmail=True,
-    use_rss=True,
+    use_rss=False,
     use_readwise=True,
     use_hackernews=True,
-    use_pubmed=True,
-    use_trials=True,
+    use_pubmed=False,
+    use_trials=False,
     warnings=None,
 ):
     warnings = warnings if warnings is not None else []
@@ -1226,43 +1229,53 @@ def _discover_candidates(
         except Exception as exc:
             warnings.append(f"Hacker News scan skipped: {exc}")
 
-    # Resolve DOIs discovered from newsletters, NEJM/Topol, Readwise tweets, and HN
-    for doi, lead_entries in list(lead_dois.items())[:10]:
-        try:
-            resolved = resolve_doi_to_pmid(doi)
-            if resolved:
-                lead_citations.setdefault(resolved, []).extend(lead_entries)
-        except Exception:
-            continue
+    # Resolve DOIs / primary citations only when PubMed or ClinicalTrials.gov is explicitly enabled
+    if use_pubmed or use_trials:
+        if use_pubmed:
+            for doi, lead_entries in list(lead_dois.items())[:10]:
+                try:
+                    resolved = resolve_doi_to_pmid(doi)
+                    if resolved:
+                        lead_citations.setdefault(resolved, []).extend(lead_entries)
+                except Exception:
+                    continue
 
-    # Fetch primary PubMed/NCT records referenced by the curated/temporal leads
-    lead_ids = [lid for lid in lead_citations if lid not in by_id][:20]
-    if lead_ids:
-        try:
-            for row in collect(lead_ids):
-                cid = str(row["identifier"]).strip().upper()
-                entries = lead_citations.get(cid) or []
-                latest_signal_date = max(
-                    (e[2] for e in entries if e[2] is not None), default=None
-                )
-                pub_day = parse_date_loose(
-                    (row.get("evidence") or {}).get("date")
-                    or (row.get("evidence") or {}).get("last_update_posted")
-                )
-                if pub_day:
-                    row["evidence"]["study_pub_date"] = pub_day.isoformat()
-                obs_day = latest_signal_date or pub_day
-                for ch, sig, _, link_d in entries:
-                    _register(
-                        row,
-                        ch,
-                        observed_date=obs_day,
-                        temporal_basis=sig,
-                        corroboration_note=sig,
-                        corroboration_link=link_d,
+        lead_ids = [
+            lid
+            for lid in lead_citations
+            if lid not in by_id
+            and (
+                (use_pubmed and lid.isdigit()) or (use_trials and lid.startswith("NCT"))
+            )
+        ][:20]
+        if lead_ids:
+            try:
+                for row in collect(lead_ids):
+                    cid = str(row["identifier"]).strip().upper()
+                    entries = lead_citations.get(cid) or []
+                    latest_signal_date = max(
+                        (e[2] for e in entries if e[2] is not None), default=None
                     )
-        except Exception as exc:
-            warnings.append(f"Primary citation lookup for curated leads partial: {exc}")
+                    pub_day = parse_date_loose(
+                        (row.get("evidence") or {}).get("date")
+                        or (row.get("evidence") or {}).get("last_update_posted")
+                    )
+                    if pub_day:
+                        row["evidence"]["study_pub_date"] = pub_day.isoformat()
+                    obs_day = latest_signal_date or pub_day
+                    for ch, sig, _, link_d in entries:
+                        _register(
+                            row,
+                            ch,
+                            observed_date=obs_day,
+                            temporal_basis=sig,
+                            corroboration_note=sig,
+                            corroboration_link=link_d,
+                        )
+            except Exception as exc:
+                warnings.append(
+                    f"Primary citation lookup for curated leads partial: {exc}"
+                )
 
     # 5. PubMed multi-track temporal search
     if use_pubmed:
@@ -1852,8 +1865,8 @@ def build_deterministic_medical_payload(selected, *, digest_date, since_days):
     return {
         "title": f"AI in Healthcare & Clinical Research Workflows ({digest_date})",
         "lede": (
-            f"Temporal evidence scan covering the last {since_days} days across newsletters, "
-            "NEJM/Eric Topol, Readwise bookmarks, Hacker News, PubMed, and ClinicalTrials.gov."
+            f"Temporal briefing covering the last {since_days} days across Readwise reading "
+            "and bookmarked tweets, email newsletters, and AI/tech clinical signals on Hacker News."
         ),
         "through_line": (
             "Before funding or scaling clinical or clinical-research AI workflows, anchor "
@@ -1915,11 +1928,11 @@ def run_medical_digest_pipeline(
     min_signal=DEFAULT_MIN_SIGNAL,
     use_newsletters=True,
     sync_gmail=True,
-    use_rss=True,
+    use_rss=False,
     use_readwise=True,
     use_hackernews=True,
-    use_pubmed=True,
-    use_trials=True,
+    use_pubmed=False,
+    use_trials=False,
     use_jev=True,
     use_llm=True,
     model=None,

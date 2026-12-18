@@ -91,12 +91,27 @@ CLINICAL_TRIAL_WORKFLOW_QUERIES = [
 ]
 
 HN_HEALTHCARE_QUERIES = [
-    "clinical trial AI",
-    "healthcare AI EHR",
-    "NEJM AI medical",
-    "FDA AI clinical",
-    "clinical research workflow",
+    "healthcare",
+    "medical AI",
+    "clinical trial",
+    "hospital",
+    "EHR",
+    "FDA",
+    "biotech",
+    "pharma",
+    "drug discovery",
+    "radiology",
 ]
+
+_HN_AI_TECH_RE = re.compile(
+    r"\b(?:artificial\s+intelligence|\bai\b|large\s+language\s+model|\bllm\b|\bllms\b|"
+    r"machine\s+learning|deep\s+learning|neural|generative\s+ai|foundation\s+model|"
+    r"ambient\s+scribe|agent|agentic|copilot|gpt|claude|gemini|algorithm|automation|"
+    r"software|open[- ]source|github|api|platform|ehr|emr|fhir|hl7|dicom|robotics|"
+    r"biocomput|computational|data\s+pipeline|model|benchmark|wearable|sensor|"
+    r"startup|saas|digital\s+health|healthtech|health\s+tech|workflow|database)\b",
+    re.IGNORECASE,
+)
 
 _PMID_URL_RE = re.compile(
     r"pubmed\.ncbi\.nlm\.nih\.gov/([1-9][0-9]{4,8})", re.IGNORECASE
@@ -654,6 +669,11 @@ def fetch_readwise_temporal_signals(
             title = _clean_whitespace(book.get("title") or "")
             author = _clean_whitespace(book.get("author") or "")
             source_url = _safe_public_url(book.get("source_url") or "")
+            book_tags = " ".join(
+                str(t.get("name") or "")
+                for t in (book.get("book_tags") or [])
+                if isinstance(t, dict)
+            )
             highlights = book.get("highlights") or []
 
             in_window_highlights = []
@@ -674,11 +694,17 @@ def fetch_readwise_temporal_signals(
                     hl_text = _clean_whitespace(hl.get("text") or "")
                     hl_note = _clean_whitespace(hl.get("note") or "")
                     hl_url = _safe_public_url(hl.get("url") or "")
+                    hl_tags = " ".join(
+                        str(t.get("name") or "")
+                        for t in (hl.get("tags") or [])
+                        if isinstance(t, dict)
+                    )
                     in_window_highlights.append(
                         {
                             "text": hl_text,
                             "note": hl_note,
                             "url": hl_url,
+                            "tags": hl_tags,
                             "date": hl_day,
                         }
                     )
@@ -692,9 +718,10 @@ def fetch_readwise_temporal_signals(
                 latest_day = book_day
 
             hl_blob = " ".join(
-                f"{h['text']} {h['note']} {h['url']}" for h in in_window_highlights[:5]
+                f"{h['text']} {h['note']} {h['tags']} {h['url']}"
+                for h in in_window_highlights[:5]
             )
-            haystack = f"{title} {author} {source_url} {hl_blob}"
+            haystack = f"{title} {author} {book_tags} {source_url} {hl_blob}"
             if not _HEALTHCARE_RE.search(haystack):
                 continue
 
@@ -763,7 +790,7 @@ def fetch_readwise_temporal_signals(
 
     # 2. Readwise Reader v3 List API (saved articles, PDFs, tweets)
     cursor = None
-    for _ in range(3):
+    for _ in range(5):
         params = {"updatedAfter": cutoff_iso}
         if cursor:
             params["pageCursor"] = cursor
@@ -774,6 +801,7 @@ def fetch_readwise_temporal_signals(
             scanned += 1
             obs_day = parse_date_loose(
                 doc.get("saved_at")
+                or doc.get("last_moved_at")
                 or doc.get("created_at")
                 or doc.get("updated_at")
                 or doc.get("published_date")
@@ -783,11 +811,18 @@ def fetch_readwise_temporal_signals(
 
             title = _clean_whitespace(doc.get("title") or "")
             author = _clean_whitespace(doc.get("author") or "")
+            site_name = _clean_whitespace(doc.get("site_name") or "")
             summary = _clean_whitespace(doc.get("summary") or "")
             notes = _clean_whitespace(doc.get("notes") or "")
+            raw_tags = doc.get("tags") or {}
+            doc_tags = (
+                " ".join(str(k) for k in raw_tags.keys())
+                if isinstance(raw_tags, dict)
+                else " ".join(str(t) for t in raw_tags if t)
+            )
             category = str(doc.get("category") or "").lower()
             source_url = _safe_public_url(doc.get("source_url") or "")
-            haystack = f"{title} {author} {summary} {notes} {source_url}"
+            haystack = f"{title} {author} {site_name} {doc_tags} {summary} {notes} {source_url}"
             if not _HEALTHCARE_RE.search(haystack):
                 continue
 
@@ -908,7 +943,7 @@ def fetch_newsletter_medical_signals(
             if d not in all_dois:
                 all_dois.append(d)
 
-        # Find cleanest public article URL (post_url -> canonical_url -> public link)
+        # Find cleanest public article URL (post_url -> canonical_url -> unwrapped tracker -> public link)
         candidate_urls = [em.canonical_url, em.post_url, *links[:15]]
         public_url = ""
         for raw_u in candidate_urls:
@@ -916,6 +951,18 @@ def fetch_newsletter_medical_signals(
             if cleaned:
                 public_url = cleaned
                 break
+        if not public_url:
+            try:
+                from blog.morning_digest import unwrap_tracking_url
+
+                for raw_u in [em.post_url, *links[:5]]:
+                    if raw_u and is_tracking_redirect_url(raw_u):
+                        unwrapped = _safe_public_url(unwrap_tracking_url(raw_u))
+                        if unwrapped:
+                            public_url = unwrapped
+                            break
+            except Exception:
+                pass
 
         if not public_url or public_url in seen_urls:
             continue
@@ -991,7 +1038,7 @@ def fetch_hackernews_medical_signals(
         if not clean_url or clean_url in seen_urls:
             return
         haystack = f"{title} {excerpt} {clean_url}"
-        if not _HEALTHCARE_RE.search(haystack):
+        if not (_HEALTHCARE_RE.search(haystack) and _HN_AI_TECH_RE.search(haystack)):
             return
         seen_urls.add(clean_url)
         cites = extract_citations(haystack)
