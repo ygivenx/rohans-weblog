@@ -4,6 +4,7 @@ from datetime import timezone as dt_timezone
 from blog.intake import normalize_structured_payload
 from django.utils import timezone
 from research import github_editorial as editorial
+from research import github_stars
 from research.github_trending import TRENDING, submit_trending
 from research.runs import record_findings, tracked
 
@@ -26,7 +27,8 @@ def run_github_roundup_pipeline(
     use_watchlist=True,
 ):
     """
-    End-to-end GitHub discovery (search + watchlist release lane) -> bounded enrichment ->
+    End-to-end GitHub discovery (search, Trending pages, newsletters, HackerStack, watchlist) ->
+    stars gained in the window -> bounded enrichment ->
     published project history -> replacement enrichment and ranking ->
     optional Jev triage -> OpenAI or validated deterministic
     synthesis -> contract validation -> submit_digest().
@@ -120,9 +122,14 @@ def run_github_roundup_pipeline(
             "api_budget": budget.snapshot(),
         }
 
-    # Surface dated discussions and small projects before allocating API calls.
-    github.lookup_hackerstack_corroboration(
-        discovered, ref_date=ref_date, since_days=since_days
+    # 2. Rank by stars gained, cross-referenced with newsletters and HackerStack
+    discovered, star_sources = github_stars.gather(
+        discovered,
+        ref_date=ref_date,
+        since_days=since_days,
+        token=resolved_token or None,
+        budget=budget,
+        warnings=warnings,
     )
     github.score_repository_signals(
         discovered, ref_date=ref_date, since_days=since_days
@@ -264,6 +271,15 @@ def run_github_roundup_pipeline(
         jev_used=jev_used,
         max_items=max_items,
     )
+    if (
+        budget.is_authenticated
+        and len(selected) < max_items
+        and budget.is_rate_limited("core")
+    ):
+        # Editions publish on their own, so fail and let the scheduler retry.
+        raise github.GitHubRoundupError(
+            f"GitHub's request limit left only {len(selected)} of {max_items} projects"
+        )
     selected_keys = {repo.canonical_key for repo in selected}
     record_findings(
         {
@@ -275,6 +291,8 @@ def run_github_roundup_pipeline(
             "selected": repo.canonical_key in selected_keys,
             "evidence": {
                 "stars": repo.stars,
+                "stars_gained": repo.stars_gained,
+                "newsletters": repo.newsletter_mentions,
                 "release": repo.latest_release_tag,
                 "forks": repo.forks,
                 "created_at": repo.created_at,
@@ -408,6 +426,7 @@ def run_github_roundup_pipeline(
         "triaged_label": "repos scanned",
         "selected_count": len(selected),
         "watchlist_hits": len(watchlist_hits),
+        "star_sources": star_sources,
         "memory_skipped": memory_skipped,
         "since_days": since_days,
         "model": chosen_model if llm_used else "deterministic",
@@ -456,6 +475,7 @@ def run_github_roundup_pipeline(
         "edition_headline": edition_headline,
         "scanned": len(discovered),
         "watchlist_hits": len(watchlist_hits),
+        "star_sources": star_sources,
         "candidates": len(fresh_candidates),
         "memory_skipped": memory_skipped,
         "selected": len(selected),
@@ -483,7 +503,9 @@ def run_github_roundup_pipeline(
                 "weekly_event": r.weekly_event,
                 "weekly_date": r.weekly_date,
                 "stars": r.stars,
-                "star_velocity": r.star_velocity,
+                "stars_gained": r.stars_gained,
+                "newsletters": r.newsletter_mentions,
+                "discussions": len(editorial.in_week_discussions(r)),
                 "language": r.language,
                 "license": r.license_spdx,
                 "license_class": r.license_class,

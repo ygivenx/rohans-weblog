@@ -62,6 +62,7 @@ from blog.intake import (
     submit_digest,
 )
 from blog.models import Digest, FeedItem, Series
+from blog.testing import StarSourcesStub
 from blog.morning_digest import OPENAI_DIGEST_SCHEMA
 from hackerstack.models import Evidence, Resource
 
@@ -133,7 +134,7 @@ def _sample_candidates(base_year=2026, base_month=12, base_day=6):
     rel_iso = (
         f"{date(base_year, base_month, max(1, base_day - 1)).isoformat()}T15:00:00Z"
     )
-    return [
+    candidates = [
         RepoCandidate(
             full_name="acme/agent-orchestrator",
             owner="acme",
@@ -256,6 +257,9 @@ def _sample_candidates(base_year=2026, base_month=12, base_day=6):
             enriched=True,
         ),
     ]
+    for repo in candidates:
+        repo.stars_gained = repo.stars
+    return candidates
 
 
 class DiscoveryAndWatchlistTests(TestCase):
@@ -268,7 +272,10 @@ class DiscoveryAndWatchlistTests(TestCase):
                 MAX_GITHUB_BOOLEAN_OPERATORS,
                 f"Query exceeded GitHub Boolean operator limit: {q}",
             )
-            self.assertRegex(q, r"(created|pushed):2026-11-30\.\.2026-12-06")
+            self.assertRegex(
+                q,
+                r"created:2026-1(1-30|0-07)\.\.2026-12-06|pushed:2026-11-30\.\.2026-12-06",
+            )
             self.assertIn("..2026-12-06", q)
             self.assertIn("archived:false", q)
             self.assertIn("fork:false", q)
@@ -278,7 +285,6 @@ class DiscoveryAndWatchlistTests(TestCase):
                 f"Query must not combine `topic:` with `OR`: {q}",
             )
         self.assertTrue(any("pushed:" in q and "created:" not in q for q in queries))
-        self.assertTrue(any("stars:50..99" in q for q in queries))
         for q in (q for q in queries if " OR " in q):
             self.assertIn("in:name,description,topics", q)
             self.assertIn(" OR ", q)
@@ -452,7 +458,8 @@ class DiscoveryAndWatchlistTests(TestCase):
         )
         self.assertEqual(vllm.event_timestamp, "2026-12-04T16:00:00Z")
 
-        # Established watchlist release enters selection with reserved slot
+        # An established release competes on the stars it gained, not its total
+        vllm.stars_gained = 1500
         others = _sample_candidates()
         pool = [*others, vllm]
         score_repository_signals(pool, ref_date=date(2026, 12, 6), since_days=7)
@@ -804,6 +811,8 @@ class SubstanceRankingAndMemoryTests(TestCase):
         )
 
         pool = [awesome, prompts, course, unrelated, research, model_repo]
+        for repo in pool:
+            repo.stars_gained = repo.stars
         score_repository_signals(pool, ref_date=date(2026, 12, 6), since_days=7)
 
         self.assertEqual(awesome.exclusion_reason, "curated_list")
@@ -1582,7 +1591,8 @@ class GroundingSynthesisJevAndDossierTests(TestCase):
                 "Scanned",
                 "New Repos",
                 "Releases",
-                "Hidden Gems",
+                "Stars Gained",
+                "Cross-checked",
                 "Evidence",
                 "Top Lang",
             ],
@@ -1613,6 +1623,7 @@ class GroundingSynthesisJevAndDossierTests(TestCase):
             r.html_url = f"https://github.com/bigorg{i}/engine-{i}"
             r.is_watchlist = True
             r.stars = 50000
+            r.stars_gained = 900
             cands.append(r)
         # 6 brand-new 7-day breakout repos across all 4 sections
         for i in range(6):
@@ -1622,7 +1633,7 @@ class GroundingSynthesisJevAndDossierTests(TestCase):
             r.name = f"fresh-ai-{i}"
             r.html_url = f"https://github.com/builder{i}/fresh-ai-{i}"
             r.is_watchlist = False
-            r.stars = 250 + i * 20
+            r.stars = r.stars_gained = 250 + i * 20
             cands.append(r)
         score_repository_signals(cands, ref_date=date(2026, 12, 8), since_days=7)
         selected, _ = select_repos_with_runner_ups(
@@ -1747,7 +1758,7 @@ class HackerStackCorroborationTests(TestCase):
 
 
 @override_settings(STORAGES=TEST_STORAGES)
-class PipelineTemplateAndCommandTests(TestCase):
+class PipelineTemplateAndCommandTests(StarSourcesStub, TestCase):
     def _mock_pipeline_calls(self, cands=None):
         items = cands if cands is not None else _sample_candidates()
         return (
@@ -1865,7 +1876,7 @@ class PipelineTemplateAndCommandTests(TestCase):
         verified2 = verify_github_roundup_edition("2026-12-10")
         self.assertEqual(verified2["status"], Digest.STATUS_PUBLISHED)
 
-    def test_enrichment_reorders_triage_and_enriches_memory_replacements(self):
+    def test_enrichment_covers_memory_replacements_without_changing_star_order(self):
         series = ensure_github_series()
         Digest.objects.create(
             series=series,
@@ -1911,7 +1922,7 @@ class PipelineTemplateAndCommandTests(TestCase):
                 r.enriched = True
                 r.root_entries = ["pyproject.toml", "src", "tests"]
                 r.root_fetch_status = "ok"
-                # Give repo-14 a huge substance/release boost during enrichment to prove re-sorting!
+                # A richer repository must not overtake one that gained more stars.
                 if r.canonical_key == "org/repo-14":
                     r.latest_release_tag = "v1.0.0"
                     r.latest_release_url = (
@@ -1943,8 +1954,7 @@ class PipelineTemplateAndCommandTests(TestCase):
         # Replacements repo-12, repo-13, repo-14 were enriched after memory filtering!
         for k in ("org/repo-12", "org/repo-13", "org/repo-14"):
             self.assertIn(k, enriched_calls)
-        # repo-14 jumped to lead after enrichment re-score & re-sort!
-        self.assertEqual(res["selected_repos"][0]["full_name"], "org/repo-14")
+        self.assertEqual(res["selected_repos"][0]["full_name"], "org/repo-12")
 
     def test_malformed_openai_synthesis_falls_back_cleanly_and_records_degradation(
         self,

@@ -17,6 +17,9 @@ env:
   - POSTGRES_DB: "${POSTGRES_DB}"
   - POSTGRES_USER: "${POSTGRES_USER}"
   - POSTGRES_HOST: "${POSTGRES_HOST}"
+  - GMAIL_USER: "${GMAIL_USER}"
+  - GMAIL_NEWSLETTER_LABEL: "${GMAIL_NEWSLETTER_LABEL}"
+  - GMAIL_NEWSLETTER_ALLOWED_SENDERS: "${GMAIL_NEWSLETTER_ALLOWED_SENDERS}"
 secrets:
   - name: DJANGO_SECRET_KEY
     provider: env
@@ -24,6 +27,9 @@ secrets:
   - name: POSTGRES_PASSWORD
     provider: env
     key: POSTGRES_PASSWORD
+  - name: GMAIL_APP_PASSWORD
+    provider: env
+    key: GMAIL_APP_PASSWORD
   - name: GITHUB_TOKEN
     provider: env
     key: GITHUB_TOKEN
@@ -49,9 +55,16 @@ steps:
       print(override or datetime.now(timezone.utc).date().isoformat())
       " "${DATE}"
     output: EDITION_DATE
-  - name: generate
+  # Fill any gap the daily digest left, so the week's newsletters are all counted.
+  - name: newsletters
     depends:
       - resolve_date
+    run: python manage.py sync_newsletters --cache --days "${DAYS}" --limit 300
+    continue_on:
+      failure: true
+  - name: generate
+    depends:
+      - newsletters
     run: python manage.py generate_github_roundup --date "${EDITION_DATE}" --days "${DAYS}" --max-items "${MAX_ITEMS}" --min-stars "${MIN_STARS}" --require-edition --require-token ${EXTRA_ARGS}
     retry_policy:
       limit: 3

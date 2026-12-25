@@ -8,6 +8,7 @@ from blog.intake import (
     fetch_newsletters_from_gmail,
     submit_digest,
 )
+from blog.morning_digest import sync_newsletter_cache
 
 
 class Command(BaseCommand):
@@ -45,7 +46,31 @@ class Command(BaseCommand):
             help="Compile fetched newsletters into a Morning Digest draft.",
         )
 
+        parser.add_argument(
+            "--cache",
+            action="store_true",
+            help="Store new newsletters for the digest jobs and print only counts.",
+        )
+
     def handle(self, *args, **options):
+        if options["cache"]:
+            stats = sync_newsletter_cache(
+                label=options["label"],
+                since_days=options["days"],
+                unseen_only=options["unseen"],
+                limit=options["limit"],
+            )
+            if not stats["checked"]:
+                self.stderr.write(
+                    "Skipped: GMAIL_USER / GMAIL_APP_PASSWORD not configured."
+                )
+                return
+            self.stdout.write(
+                f"Newsletters cached: {stats['created']} new, "
+                f"{stats['skipped_cached']} already stored"
+            )
+            return
+
         result = fetch_newsletters_from_gmail(
             label=options["label"],
             since_days=options["days"],

@@ -27,7 +27,8 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone as dt_timezone
-from urllib.error import HTTPError, URLError
+from http.client import HTTPException
+from urllib.error import HTTPError
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
@@ -571,7 +572,8 @@ def _http_post_json_with_backoff(
                 raise DigestPipelineError(
                     f"{label} HTTP {exc.code}: {err_body or exc.reason}"
                 ) from exc
-        except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except (OSError, HTTPException, ValueError) as exc:
+            # urllib raises dropped connections and truncated bodies unwrapped.
             last_exc = exc
             if attempt >= max_attempts:
                 raise DigestPipelineError(

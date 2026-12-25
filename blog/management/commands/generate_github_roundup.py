@@ -122,8 +122,9 @@ class Command(BaseCommand):
 
         for row in result.get("selected_repos") or []:
             self.stdout.write(
-                f"  [{row['section']:28s}] \u2605{row['stars']:6d} "
-                f"({row['star_velocity']:6.1f}/d) score={row['score']:.2f} "
+                f"  [{row['section']:28s}] +{row['stars_gained']:6d} "
+                f"(\u2605{row['stars']}) newsletters={row['newsletters']} "
+                f"discussions={row['discussions']} score={row['score']:.0f} "
                 f"({row['depth']:7s}) {row['full_name']}"
             )
         mode_note = (

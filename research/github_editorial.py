@@ -1,7 +1,7 @@
 """Weekly coverage rules shared by search, selection and both writing paths."""
 
 import re
-from collections import defaultdict, deque
+from collections import defaultdict
 from datetime import date
 from textwrap import shorten
 
@@ -30,6 +30,7 @@ ENGINEERING_TERMS = {
 SLOTS = (
     "The Big Shift",
     "What Shipped",
+    "Climbing Fast",
     "Hidden Gems",
     "The Rabbit Hole",
     "From the Archive",
@@ -66,27 +67,16 @@ def release_notes(repo):
     return repo.latest_release_body if repo.weekly_event == "Release" else ""
 
 
+def cross_referenced(repo):
+    return bool(repo.newsletter_mentions or in_week_discussions(repo))
+
+
 def order_for_enrichment(repos):
-    """Reserve inspection capacity before the README and release fetch budget runs out."""
-    pools = defaultdict(deque)
-    # Most repositories tie before we fetch files. Keep GitHub's discovery
-    # order within each pool so the budget isn't spent on alphabetical owners.
-    for r in sorted(repos, key=lambda r: -r.deterministic_score):
-        if r.exclusion_reason:
-            continue
-        if r.is_watchlist:
-            bucket = "watch"
-        elif not r.weekly_event:
-            bucket = "established"
-        else:
-            bucket = "small" if r.stars < GEM_LIMIT else "other"
-        pools[bucket].append(r)
-    result = []
-    while any(pools.values()):
-        for name in ("small", "other", "established", "watch", "small", "other"):
-            if pools[name]:
-                result.append(pools[name].popleft())
-    return result
+    """Inspect the highest ranked projects first, keeping discovery order on ties."""
+    return sorted(
+        (r for r in repos if not r.exclusion_reason),
+        key=lambda r: -r.deterministic_score,
+    )
 
 
 def assign_slots(selected):
@@ -129,7 +119,8 @@ def assign_slots(selected):
         rabbit.depth = "feature"
     for r in remaining:
         if not r.slot:
-            r.slot = "What Shipped" if r.weekly_event != "Discussion" else RADAR
+            shipped = r.weekly_event in {"Release", "Launch"}
+            r.slot = "What Shipped" if shipped else "Climbing Fast"
 
 
 def why_now(repo):
@@ -139,6 +130,8 @@ def why_now(repo):
         return f"Discussed on {in_week_discussions(repo)[0]['source']} on {repo.weekly_date}"
     if repo.weekly_event == "Launch":
         return f"Repository created on {repo.weekly_date}"
+    if repo.weekly_event == "Stars":
+        return f"Gained {repo.stars_gained:,} stars this week"
     return ""
 
 

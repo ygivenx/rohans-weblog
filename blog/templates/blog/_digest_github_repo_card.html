@@ -12,6 +12,8 @@
         {% elif rm.pushed_date %}
         <span class="dg-gh-pill dg-gh-pill-push">Pushed {{ rm.pushed_date }}</span>
         {% endif %}
+        {% if rm.stars_gained %}<span class="dg-gh-pill">+{{ rm.stars_gained }} stars this week</span>{% endif %}
+        {% if rm.newsletter_mentions %}<span class="dg-gh-pill">In {{ rm.newsletter_mentions }} newsletter{{ rm.newsletter_mentions|pluralize }}</span>{% endif %}
         {% if rm.stars != None %}<span class="dg-gh-pill">{{ rm.stars }} stars at review</span>{% endif %}
     </div>
 
