@@ -1562,7 +1562,9 @@ def build_search_queries(ref_date, *, since_days=7, min_stars=0):
     new = f"created:{start_str}..{end_str}"
     young_start = (target_date - timedelta(days=60)).isoformat()
     young = f"created:{young_start}..{end_str}"
-    recent = f"pushed:{start_str}..{end_str}"
+    # GitHub keeps only the latest push, so an end date would hide active projects
+    # from an edition regenerated later.
+    recent = f"pushed:>={start_str}"
     common = "archived:false fork:false is:public"
     floor = f"stars:>={stars}"
     cohorts = (

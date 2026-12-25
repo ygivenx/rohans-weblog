@@ -34,6 +34,10 @@ The Thursday job continues Smuse’s `github-trending` archive. Migration 0014 i
 
 The generator publishes new editions automatically while the series switch is on. To review an issue before it goes live, turn the switch off before the Thursday run.
 
+### Replacing a published issue
+
+Run the `github-weekly-roundup` job with `DATE` set to the issue's date. It replaces the issue at the same link with the same edition number, and does not email subscribers again. The page says when its repository data was collected. The earlier version stays under **Digest revisions** in the admin: select it and choose **Restore this published version**.
+
 ### Staging an edited issue
 
 The existing Dagu job keeps its name and Thursday schedule. An edited issue always waits for review, even with automatic publishing on. Check for a duplicate submission from the old writer before approving one.

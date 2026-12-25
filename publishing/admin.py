@@ -1,3 +1,5 @@
+from functools import partial
+
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404, render
@@ -6,7 +8,7 @@ from django.utils.html import format_html
 
 from blog.utils import render_markdown
 from .models import DigestRevision, VisualExplainer
-from .revisions import apply_snapshot, review
+from .revisions import apply_snapshot, restore, review
 
 
 class ExplainerInline(admin.TabularInline):
@@ -36,7 +38,7 @@ class RevisionAdmin(admin.ModelAdmin):
         "created_at",
     )
     inlines = (ExplainerInline,)
-    actions = ("approve_revision", "reject_revision")
+    actions = ("approve_revision", "reject_revision", "restore_revision")
 
     def has_add_permission(self, request):
         return False
@@ -84,27 +86,33 @@ class RevisionAdmin(admin.ModelAdmin):
             },
         )
 
-    def decide(self, request, queryset, approve):
+    def decide(self, request, queryset, act, done):
         if not request.user.has_perm("blog.change_digest"):
             raise PermissionDenied
         if queryset.count() != 1:
-            self.message_user(request, "Review one revision at a time.", messages.ERROR)
+            self.message_user(request, "Select one revision at a time.", messages.ERROR)
             return
         try:
-            review(queryset.get(), request.user, approve=approve)
+            act(queryset.get(), request.user)
         except ValueError as exc:
             self.message_user(request, str(exc), messages.ERROR)
             return
-        self.message_user(
-            request, "Revision published." if approve else "Revision rejected."
-        )
+        self.message_user(request, done)
 
     @admin.action(
         description="Approve and publish reviewed revision", permissions=["change"]
     )
     def approve_revision(self, request, queryset):
-        self.decide(request, queryset, True)
+        self.decide(
+            request, queryset, partial(review, approve=True), "Revision published."
+        )
 
     @admin.action(description="Reject revision", permissions=["change"])
     def reject_revision(self, request, queryset):
-        self.decide(request, queryset, False)
+        self.decide(
+            request, queryset, partial(review, approve=False), "Revision rejected."
+        )
+
+    @admin.action(description="Restore this published version", permissions=["change"])
+    def restore_revision(self, request, queryset):
+        self.decide(request, queryset, restore, "Earlier version restored.")

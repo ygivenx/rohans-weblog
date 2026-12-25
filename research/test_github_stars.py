@@ -7,9 +7,11 @@ from http.client import IncompleteRead
 from unittest.mock import patch
 from urllib.error import HTTPError
 
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from blog.github_roundup import (
@@ -18,9 +20,11 @@ from blog.github_roundup import (
     RepoCandidate,
     score_repository_signals,
 )
-from blog.models import Digest, NewsletterEmail, Series
+from blog.models import Digest, FeedItem, NewsletterEmail, Series, Subscriber
 from hackerstack.models import Evidence, Resource
+from blog.testing import TEST_STORAGES
 from research import github_stars as stars
+from research.github_trending import submit_trending
 
 FIRST, LAST = date(2026, 12, 18), date(2026, 12, 24)
 
@@ -200,6 +204,7 @@ class CrossReferenceTests(TestCase):
             stars.gather([repo("known/project")], **kwargs)
 
 
+@override_settings(STORAGES=TEST_STORAGES)
 class ScheduledRunTests(TestCase):
     """The Thursday command, with only the network replaced."""
 
@@ -293,7 +298,7 @@ class ScheduledRunTests(TestCase):
             return io.BytesIO(b"[]")
         return io.BytesIO(json.dumps(self.item(f"{slug}/{name}")).encode())
 
-    def run_job(self):
+    def run_job(self, *args):
         out = io.StringIO()
         env = {"GITHUB_TOKEN": "test", "JEV_API_KEY": "", "OPENAI_API_KEY": ""}
         with (
@@ -306,6 +311,7 @@ class ScheduledRunTests(TestCase):
                 "generate_github_roundup",
                 "--require-edition",
                 "--require-token",
+                *args,
                 stdout=out,
             )
         return out.getvalue()
@@ -336,6 +342,64 @@ class ScheduledRunTests(TestCase):
 
         self.broken = set()
         self.assertIn("status=published", self.run_job())
+
+    def test_rerun_replaces_a_live_issue_and_the_old_one_can_be_restored(self):
+        day = self.today - timedelta(days=1)
+        old, _ = submit_trending(
+            day=day,
+            number=1,
+            edition_headline="Old picks",
+            sections=[
+                {
+                    "heading": "Projects",
+                    "items": [
+                        {
+                            "title": "old/pick",
+                            "summary": "An older pick.",
+                            "url": "https://github.com/old/pick",
+                        }
+                    ],
+                }
+            ],
+        )
+        self.assertEqual(old.status, Digest.STATUS_PUBLISHED)
+        # An edit made in the admin after publication must survive too.
+        old.title = "Edited by hand"
+        old.save()
+        url, published_at = old.get_absolute_url(), old.published_at
+
+        subscriber = Subscriber.objects.create(email="reader@example.com")
+        with self.settings(DIGEST_EMAILS_ENABLED=True):
+            output = self.run_job("--date", day.isoformat())
+        self.assertIn("updated", output)
+        new = Digest.objects.get()
+        self.assertEqual(
+            (new.pk, new.get_absolute_url(), new.published_at),
+            (old.pk, url, published_at),
+        )
+        self.assertEqual(new.payload_json["edition_number"], 1)
+        self.assertEqual(new.github_mentions.count(), 10)
+        self.assertFalse(new.github_mentions.filter(repository="old/pick").exists())
+        self.assertEqual(FeedItem.objects.count(), 1)
+        self.assertFalse(subscriber.deliveries.exists())
+
+        self.client.force_login(
+            get_user_model().objects.create_superuser(username="editor")
+        )
+        saved = new.revisions.get(snapshot__title="Edited by hand")
+        self.client.post(
+            reverse("admin:publishing_digestrevision_changelist"),
+            {"action": "restore_revision", "_selected_action": [saved.pk]},
+        )
+        new.refresh_from_db()
+        self.assertEqual(new.title, "Edited by hand")
+        self.assertEqual(new.get_absolute_url(), url)
+        self.assertEqual(
+            list(new.github_mentions.values_list("repository", flat=True)), ["old/pick"]
+        )
+        # The replacement stays available as well.
+        self.assertEqual(new.revisions.filter(state="approved").count(), 4)
+        self.assertEqual(FeedItem.objects.count(), 1)
 
     def test_newsletter_gap_is_filled_without_touching_the_morning_digest(self):
         mail = {

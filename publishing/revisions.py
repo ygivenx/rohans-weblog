@@ -65,6 +65,34 @@ def _validate_medical_evidence(run, payload, *, require_submitted=True):
         validate_spec(item.get("explainer"))
 
 
+def _keep_live_version(digest):
+    """Save the live edition unless its latest approved revision already holds it.
+
+    This covers editions older than revision tracking and edits made in the admin.
+    """
+    latest = digest.revisions.filter(state="approved").first()
+    if latest and all(
+        getattr(digest, k) == latest.snapshot[k]
+        for k in ("title", "body_md", "payload_json")
+    ):
+        return
+    DigestRevision.objects.create(
+        digest=digest,
+        state="approved",
+        reviewed_at=digest.published_at,
+        snapshot={
+            "title": digest.title,
+            "body_md": digest.body_md,
+            "payload_json": digest.payload_json,
+            "digest_date": digest.digest_date.isoformat(),
+            "source": digest.source,
+            "agent_id": digest.agent_id,
+            "source_url": digest.source_url,
+            "tags": list(digest.tags.values_list("name", flat=True)),
+        },
+    )
+
+
 def stage(series, external_id, snapshot, *, require_review=False):
     """Caller holds the series lock, including on a concurrent first submission."""
     run = current_run()
@@ -79,23 +107,8 @@ def stage(series, external_id, snapshot, *, require_review=False):
     if created:
         digest = Digest(series=series, external_id=external_id)
     live = digest.status == Digest.STATUS_PUBLISHED
-    if live and not digest.revisions.exists():
-        # Preserve an edition published before revision tracking was installed.
-        DigestRevision.objects.create(
-            digest=digest,
-            state="approved",
-            reviewed_at=digest.published_at,
-            snapshot={
-                "title": digest.title,
-                "body_md": digest.body_md,
-                "payload_json": digest.payload_json,
-                "digest_date": digest.digest_date.isoformat(),
-                "source": digest.source,
-                "agent_id": digest.agent_id,
-                "source_url": digest.source_url,
-                "tags": list(digest.tags.values_list("name", flat=True)),
-            },
-        )
+    if live:
+        _keep_live_version(digest)
     external_agent = snapshot.get("agent_id") is not None
     if (
         external_agent
@@ -140,12 +153,45 @@ def stage(series, external_id, snapshot, *, require_review=False):
     return digest, created
 
 
+def _require_editor(user):
+    if not user.has_perm("publishing.change_digestrevision") or not user.has_perm(
+        "blog.change_digest"
+    ):
+        raise PermissionError("Digest and revision permissions are required")
+
+
+@transaction.atomic
+def restore(revision, reviewer):
+    """Put an earlier published version back at the same link, keeping the current one."""
+    _require_editor(reviewer)
+    digest = Digest.objects.select_for_update().get(pk=revision.digest_id)
+    old = DigestRevision.objects.get(pk=revision.pk)
+    if old.state != "approved":
+        raise ValueError("Only a version that was published can be restored")
+    if digest.status != Digest.STATUS_PUBLISHED or not digest.series.is_active:
+        raise ValueError("Only a live edition can be restored")
+    _keep_live_version(digest)
+    save_snapshot(digest, old.snapshot)
+    rev = DigestRevision.objects.create(
+        digest=digest,
+        snapshot=old.snapshot,
+        state="approved",
+        reviewer=reviewer,
+        reviewed_at=timezone.now(),
+    )
+    VisualExplainer.objects.bulk_create(
+        [
+            VisualExplainer(revision=rev, anchor=e.anchor, spec=e.spec)
+            for e in old.explainers.all()
+        ]
+    )
+    publish_live(digest)
+    return digest
+
+
 @transaction.atomic
 def review(revision, reviewer, *, approve):
-    if not reviewer.has_perm(
-        "publishing.change_digestrevision"
-    ) or not reviewer.has_perm("blog.change_digest"):
-        raise PermissionError("Digest and revision permissions are required")
+    _require_editor(reviewer)
     digest = Digest.objects.select_for_update().get(pk=revision.digest_id)
     rev = DigestRevision.objects.select_for_update().get(pk=revision.pk)
     if rev.state != "pending":

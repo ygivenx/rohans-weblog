@@ -274,9 +274,8 @@ class DiscoveryAndWatchlistTests(TestCase):
             )
             self.assertRegex(
                 q,
-                r"created:2026-1(1-30|0-07)\.\.2026-12-06|pushed:2026-11-30\.\.2026-12-06",
+                r"created:2026-1(1-30|0-07)\.\.2026-12-06|pushed:>=2026-11-30",
             )
-            self.assertIn("..2026-12-06", q)
             self.assertIn("archived:false", q)
             self.assertIn("fork:false", q)
             # B1 regression: GitHub repo search returns 0 or 422 for `topic:` + `OR`
