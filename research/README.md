@@ -8,15 +8,35 @@ Run `uv run python manage.py migrate` before starting the web process or schedul
 2. Search **Research findings** for the project name or citation ID. A source has a stable identity across runs. Each finding freezes the available evidence for that run. GitHub records the final candidate pool, including unselected projects. Selection alone does not establish publication. Check the revision and the live edition.
 3. In **Publishing → Digest revisions**, use **Preview revision** to inspect a snapshot. Select one pending revision and choose **Approve and publish reviewed revision** or **Reject revision**. Reviewers need staff access and change permission for both digests and digest revisions. Preview access requires view permission on both.
 
-Submitting an edition again supersedes its pending revision. In manual series, a previously published edition and feed card stay live until the replacement is approved. Existing automatic series retain their publishing policy. API submissions return the live digest status separately from the new revision's state. A series can have a published digest with a pending correction.
+Submitting an edition again supersedes its pending revision. If the new revision needs review, a previously published edition and feed card stay live until it is approved. API submissions return the live digest status separately from the new revision's state. A series can have a published digest with a pending correction.
+
+## What publishes automatically
+
+Each series has an **Auto publish** switch in Django admin (`Series.auto_publish`). It is off by default for a new series. Turning it off sends every later submission in that series to review.
+
+| Digest | Scheduled job | Publishing behavior |
+| --- | --- | --- |
+| Morning Digest (`morning-digest`) | Daily | Follows the switch. No migration sets it, so check its value in admin. |
+| GitHub AI Trending (`github-trending`) | Thursday | Publishes automatically. Migration 0017 turned the switch on. |
+| AI in Healthcare (`medical-weekly`) | Monday | Publishes automatically after its citations and visual explainers validate. Migration 0017 turned the switch on, and the generator creates a missing series with it on. |
+
+Even with the switch on, an automatic submission publishes only when the edition is new or already live. A rerun over a live edition replaces it immediately. If the edition exists as a draft, because it is awaiting review or was unpublished, a rerun stages another pending revision.
+
+These routes differ from the scheduled jobs:
+
+- `stage_github_trending` and `medical_weekly --draft` always stage a revision for review.
+- External agents using `/api/intake/` never publish directly. Their submissions wait for review, and cannot replace a pending editor or pipeline revision. The API rejects submissions to `medical-weekly`.
+- Digest drafts imported from the owner's Gmail follow the series switch. They are also rejected for `medical-weekly`.
 
 ## GitHub AI Trending
 
 The Thursday job continues Smuse’s `github-trending` archive. Migration 0014 indexes its published projects. Migration 0015 makes the separate `github-weekly` archive inactive, preserving records and feed cards for staff. Its public URLs redirect to Trending. The December 8 issue does not take a number in this series.
 
-### Handing off Edition 10
+The generator publishes new editions automatically while the series switch is on. To review an issue before it goes live, turn the switch off before the Thursday run.
 
-Keep automatic publication disabled for this series during the handoff. The existing Dagu job keeps its name and Thursday schedule. Its generator always submits for review. Check for a duplicate submission from the old writer before approving an issue.
+### Staging an edited issue
+
+The existing Dagu job keeps its name and Thursday schedule. An edited issue always waits for review, even with automatic publishing on. Check for a duplicate submission from the old writer before approving one.
 
 The [edited December 17 issue](editions/github-trending-2026-12-17.json) keeps twelve projects from the original issue and adds DeskDive. Its historical star gains come from the Smuse snapshot. Future runs collect repository state at review time and cannot reconstruct historical gains from those totals.
 
@@ -25,7 +45,7 @@ uv run python manage.py stage_github_trending research/editions/github-trending-
 uv run python manage.py stage_github_trending research/editions/github-trending-2026-12-17.json
 ```
 
-The first command validates the content locally. The second requires the numbered archive and checks the date and edition number before staging. Approval updates the same digest and feed card, preserving the URL and first publication time. An unnumbered catch-up preceded Edition 1, so use the number from the payload or title. December 24 follows Edition 10 as Edition 11. A generated draft cannot supersede a pending editor submission.
+The first command validates the content locally. The second requires the numbered archive and checks the date and edition number before staging. Approval updates the same digest and feed card, preserving the URL and first publication time. An unnumbered catch-up preceded Edition 1, so use the number from the payload or title. December 24 follows Edition 10 as Edition 11. A generated edition cannot supersede a pending editor submission.
 
 ### Choosing projects
 
@@ -45,7 +65,7 @@ Browse editions at `/digests/github-trending/`, search projects at `/digests/git
 
 ## AI in Healthcare
 
-This series uses the `medical-weekly` review process and covers **both** clinical research workflows (trial design, patient screening/recruitment, EDC/eSource, site operations, monitoring, pharmacovigilance, RWE, regulatory writing) and clinical care operations (documentation, inbox, handoffs, triage, governance, build-vs-buy economics) for Principals, Product leaders, CxOs, and clinical teams.
+This series uses the `medical-weekly` slug. Its weekly job publishes automatically, while manually curated editions need review. It covers **both** clinical research workflows (trial design, patient screening/recruitment, EDC/eSource, site operations, monitoring, pharmacovigilance, RWE, regulatory writing) and clinical care operations (documentation, inbox, handoffs, triage, governance, build-vs-buy economics) for Principals, Product leaders, CxOs, and clinical teams.
 
 ### Automated weekly Dagu workflow
 
@@ -57,7 +77,7 @@ The Monday job ([`dags/healthcare-ai-digest.yaml`](../dags/healthcare-ai-digest.
 
 PubMed, ClinicalTrials.gov, and public RSS feeds are off by default (available as opt-in flags). Signals appearing across multiple channels are merged and corroborated, previously published URLs are deduplicated, optional Jev triage scores strategic workflow depth, and OpenAI structured synthesis (with deterministic fallback) drafts each story with a `+ Go deeper` analysis and a validated `VisualExplainer`.
 
-Dagu runs auto-publish `medical-weekly` and `github-trending` once provenance and visual explainer validation succeed (`Series.auto_publish=True` can be toggled off anytime in Django Admin). External agents (`/api/intake/`) and manual editor staging (`medical_weekly --draft`, `stage_github_trending`) remain blocked from auto-publishing and still require staff approval in **Publishing → Digest revisions**.
+While the series switch is on, a new edition publishes once every story's citation matches the research run and its visual explainer validates. A failed check stops the submission. Unlike GitHub Trending, a generated run can supersede a pending editor revision for the same date, so approve or reject that revision before rerunning the job.
 
 ```sh
 uv run python manage.py generate_medical_digest --dry-run --skip-jev --no-llm
@@ -107,7 +127,7 @@ uv run python manage.py medical_weekly --draft edition.json --from-run 42 --dry-
 uv run python manage.py medical_weekly --draft edition.json --from-run 42
 ```
 
-The second command stages a revision. Revise the file and repeat with the same date to replace a pending submission. Review through **Digest revisions**. Ordinary digest publishing actions and external intake cannot publish medical drafts. The system checks source identity and figure structure. An editor must check scientific accuracy, including every number and comparison.
+The second command stages a revision. Revise the file and repeat with the same date to replace a pending submission. Review through **Digest revisions**. The **Publish selected digests** action and external intake cannot publish medical drafts. The system checks source identity and figure structure. An editor must check scientific accuracy, including every number and comparison.
 
 ## Visuals
 
