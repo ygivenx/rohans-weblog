@@ -1,0 +1,11 @@
+{% autoescape off %}{{ digest.series.name }} · {{ digest.digest_date|date:"F j, Y" }}
+{{ digest.title }}
+
+Read it on the site: {{ digest_url }}
+
+{{ body_text }}
+
+--
+You get this because you subscribed to digests at rohansweblog.com.
+Unsubscribe: {{ unsubscribe_url }}
+{% endautoescape %}

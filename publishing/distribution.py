@@ -4,6 +4,7 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
+from blog.digest_emails import queue_digest_emails
 from blog.models import Digest, FeedItem
 
 
@@ -49,10 +50,13 @@ def mirror_digest_to_feed(digest):
 @transaction.atomic
 def publish_live(digest):
     """Mark a digest published and put a card on the Feed."""
+    first_time = digest.status != Digest.STATUS_PUBLISHED and not digest.published_at
     if digest.status != Digest.STATUS_PUBLISHED or not digest.published_at:
         digest.status = Digest.STATUS_PUBLISHED
         digest.published_at = digest.published_at or timezone.now()
         digest.save(update_fields=["status", "published_at", "updated_date"])
+    if first_time:
+        queue_digest_emails(digest)
     return mirror_digest_to_feed(digest)
 
 

@@ -1394,6 +1394,7 @@ class DaguDagConfigTests(TestCase):
         "sync-gumroad.yaml",
         "sync-briefing-email.yaml",
         "postgres-backup.yaml",
+        "send-digest-emails.yaml",
     )
 
     def test_all_expected_dags_are_well_formed(self):

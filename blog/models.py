@@ -461,13 +461,58 @@ class Subscriber(models.Model):
     email = models.EmailField(unique=True)
     source = models.CharField(max_length=40, blank=True)
     is_active = models.BooleanField(default=True, db_index=True)
+    wants_digests = models.BooleanField(
+        default=True,
+        help_text="Off for people who only asked for the Daily Briefing or Top HN.",
+    )
     created_date = models.DateTimeField(auto_now_add=True)
+
+    # Signup boxes that promise something other than digests.
+    NON_DIGEST_SOURCES = ("briefings", "hackerstack_weekly")
 
     class Meta:
         ordering = ["-created_date"]
 
     def __str__(self):
         return self.email
+
+
+class DigestDelivery(models.Model):
+    """One digest owed to one subscriber. Unique, so nobody gets an edition twice."""
+
+    STATUS_PENDING = "pending"
+    STATUS_SENT = "sent"
+    STATUS_FAILED = "failed"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending"),
+        (STATUS_SENT, "Sent"),
+        (STATUS_FAILED, "Failed"),
+    ]
+
+    digest = models.ForeignKey(
+        Digest, on_delete=models.CASCADE, related_name="deliveries"
+    )
+    subscriber = models.ForeignKey(
+        Subscriber, on_delete=models.CASCADE, related_name="deliveries"
+    )
+    status = models.CharField(
+        max_length=10, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True
+    )
+    error = models.CharField(max_length=300, blank=True)
+    queued_at = models.DateTimeField(auto_now_add=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-queued_at", "-pk"]
+        verbose_name_plural = "Digest deliveries"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["digest", "subscriber"], name="one_delivery_per_digest"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.digest} → {self.subscriber} ({self.status})"
 
 
 class Sponsor(models.Model):

@@ -1,0 +1,37 @@
+description: Email newly published digests to subscribers. Does nothing until DIGEST_EMAILS_ENABLED is true.
+schedule: "*/10 * * * *"
+catchup_window: "1m"
+overlap_policy: skip
+tags:
+  - digest
+  - email
+working_dir: /app
+max_active_runs: 1
+hist_retention_days: 7
+env:
+  - PYTHONUNBUFFERED: "1"
+  - DJANGO_DEBUG: "${DJANGO_DEBUG}"
+  - DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS}"
+  - POSTGRES_DB: "${POSTGRES_DB}"
+  - POSTGRES_USER: "${POSTGRES_USER}"
+  - POSTGRES_HOST: "${POSTGRES_HOST}"
+  - DIGEST_EMAILS_ENABLED: "${DIGEST_EMAILS_ENABLED}"
+  - DIGEST_FROM_EMAIL: "${DIGEST_FROM_EMAIL}"
+  - EMAIL_HOST: "${EMAIL_HOST}"
+  - EMAIL_PORT: "${EMAIL_PORT}"
+secrets:
+  - name: DJANGO_SECRET_KEY
+    provider: env
+    key: DJANGO_SECRET_KEY
+  - name: POSTGRES_PASSWORD
+    provider: env
+    key: POSTGRES_PASSWORD
+  - name: EMAIL_HOST_USER
+    provider: env
+    key: EMAIL_HOST_USER
+  - name: EMAIL_HOST_PASSWORD
+    provider: env
+    key: EMAIL_HOST_PASSWORD
+steps:
+  - name: send
+    run: python manage.py send_digest_emails

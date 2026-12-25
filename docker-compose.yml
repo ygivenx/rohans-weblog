@@ -46,6 +46,8 @@ services:
       ANALYTICS_WEBSITE_ID: ${ANALYTICS_WEBSITE_ID:-}
       CAL_BOOKING_URL: ${CAL_BOOKING_URL:-}
       SITE_REF_NAME: ${SITE_REF_NAME:-rohansweblog.com}
+      # Publishing in admin queues emails; only the dagu container can send them
+      DIGEST_EMAILS_ENABLED: ${DIGEST_EMAILS_ENABLED:-false}
     healthcheck:
       test: ["CMD", "python", "-c", "import os, urllib.request; h = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost').split(',')[0].strip(); urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/about/', headers={'Host': h, 'X-Forwarded-Proto': 'https'}), timeout=5)"]
       interval: 15s
@@ -102,6 +104,12 @@ services:
       GMAIL_NEWSLETTER_ALLOWED_SENDERS: ${GMAIL_NEWSLETTER_ALLOWED_SENDERS:-}
       BRIEFINGS_FEED_MIRROR: ${BRIEFINGS_FEED_MIRROR:-false}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      DIGEST_EMAILS_ENABLED: ${DIGEST_EMAILS_ENABLED:-false}
+      DIGEST_FROM_EMAIL: ${DIGEST_FROM_EMAIL:-}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
       READWISE_TOKEN: ${READWISE_TOKEN:-}
       JEV_API_KEY: ${JEV_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

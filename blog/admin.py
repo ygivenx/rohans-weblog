@@ -26,6 +26,7 @@ from .models import (
     ReferralLink,
     DailyBriefing,
     Digest,
+    DigestDelivery,
     NewsletterEmail,
     Series,
     Sponsor,
@@ -464,11 +465,27 @@ def export_subscribers_csv(modeladmin, request, queryset):
 
 @admin.register(Subscriber)
 class SubscriberAdmin(admin.ModelAdmin):
-    list_display = ["email", "source", "is_active", "created_date"]
-    list_filter = ["is_active", "source"]
+    list_display = ["email", "source", "is_active", "wants_digests", "created_date"]
+    list_filter = ["is_active", "wants_digests", "source"]
     search_fields = ["email"]
     readonly_fields = ["created_date"]
     actions = [export_subscribers_csv]
+
+
+@admin.register(DigestDelivery)
+class DigestDeliveryAdmin(admin.ModelAdmin):
+    """Read-only log of which subscriber was sent which digest."""
+
+    list_display = ["digest", "subscriber", "status", "queued_at", "sent_at", "error"]
+    list_filter = ["status", "digest__series"]
+    list_select_related = ["digest__series", "subscriber"]
+    search_fields = ["subscriber__email", "digest__title"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Sponsor)

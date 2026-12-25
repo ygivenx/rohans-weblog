@@ -72,6 +72,7 @@ urlpatterns = [
     path("uses/", views.uses_page, name="uses"),
     path("sponsor/", views.sponsor_page, name="sponsor_page"),
     path("subscribe/", views.subscribe, name="subscribe"),
+    path("unsubscribe/<str:token>/", views.unsubscribe, name="unsubscribe"),
     path("inquire/", views.inquire, name="inquire"),
     path("go/sponsor/<int:pk>/", views.sponsor_click, name="sponsor_click"),
     path("go/product/<int:pk>/", views.product_click, name="product_click"),
