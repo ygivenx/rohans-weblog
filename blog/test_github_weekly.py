@@ -200,7 +200,7 @@ class TrendingContinuationTests(StarSourcesStub, TestCase):
         self.assertEqual(result["status"], "submitted")
         queries = discover.call_args.kwargs["queries"]
         self.assertTrue(all("is:public" in q and q.count(" OR ") <= 5 for q in queries))
-        self.assertTrue(any("pushed:2026-12-18..2026-12-24" in q for q in queries))
+        self.assertTrue(any("pushed:>=2026-12-18" in q for q in queries))
         self.assertEqual(
             [r["full_name"] for r in result["selected_repos"]], ["skipped-org/skipped"]
         )

@@ -12,6 +12,8 @@ from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
 from blog.github_roundup import (
+    _edition_window_bounds,
+    is_qualifying_return_release,
     GITHUB_ROUNDUP_SCHEMA,
     GITHUB_SECTION_LABELS,
     GITHUB_SERIES_DESCRIPTION,
@@ -274,9 +276,8 @@ class DiscoveryAndWatchlistTests(TestCase):
             )
             self.assertRegex(
                 q,
-                r"created:2026-1(1-30|0-07)\.\.2026-12-06|pushed:2026-11-30\.\.2026-12-06",
+                r"created:2026-1(1-30|0-07)\.\.2026-12-06|pushed:>=2026-11-30",
             )
-            self.assertIn("..2026-12-06", q)
             self.assertIn("archived:false", q)
             self.assertIn("fork:false", q)
             # B1 regression: GitHub repo search returns 0 or 422 for `topic:` + `OR`
@@ -1029,6 +1030,28 @@ class SubstanceRankingAndMemoryTests(TestCase):
         self.assertTrue(is_major_release_tag("v1.0.0", set()))
         self.assertFalse(is_major_release_tag("v1.4.1", {"v1.4.0"}))
         self.assertFalse(is_major_release_tag("v2.0.0", {"v2.0.0"}))
+
+    def test_package_prefixed_patch_release_does_not_bring_a_project_back(self):
+        start, end = _edition_window_bounds(date(2026, 12, 24), 7)
+
+        def returns(tag, prior=()):
+            repo = RepoCandidate(
+                full_name="acme/kit",
+                owner="acme",
+                name="kit",
+                html_url="https://github.com/acme/kit",
+            )
+            repo.latest_release_tag = tag
+            repo.latest_release_published_at = "2026-12-24T01:00:00Z"
+            return is_qualifying_return_release(
+                repo, prior, date(2026, 12, 10), window_start=start, window_end=end
+            )
+
+        for tag in ("@acme/cli@0.3.52", "cli/v0.3.52", "cli-v0.3.52", "v0.3.52"):
+            self.assertFalse(returns(tag), tag)
+            self.assertFalse(returns(tag, ["@acme/cli@0.3.50"]), tag)
+        self.assertTrue(returns("@acme/cli@0.4.0", ["@acme/cli@0.3.50"]))
+        self.assertTrue(returns("release-2026-12"))
 
     def test_build_number_tags_blocked_from_watchlist_and_returning_releases(self):
         series = ensure_github_series()
