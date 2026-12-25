@@ -27,7 +27,7 @@ from blog.github_roundup import (
 from blog.intake import IntakeError, submit_digest, publish_digest, unpublish_digest
 from blog.models import Digest, GitHubMention, Series
 from blog.search import search_content
-from blog.testing import TEST_STORAGES
+from blog.testing import TEST_STORAGES, StarSourcesStub
 from publishing.revisions import review
 from research.github_editorial import SLOTS, order_for_enrichment
 from research.github_trending import TRENDING, stage_edited_issue, submit_trending
@@ -49,6 +49,7 @@ def candidate(name="tool", topic="database", stars=17):
         topics=[topic],
         language="Rust",
         stars=stars,
+        stars_gained=stars,
         release_fetch_status="not_found",
         enriched=True,
         root_entries=["Cargo.toml", "src", "tests"],
@@ -70,8 +71,9 @@ def release(repo, version="v2.0.0"):
 
 
 @override_settings(STORAGES=TEST_STORAGES)
-class TrendingContinuationTests(TestCase):
+class TrendingContinuationTests(StarSourcesStub, TestCase):
     def setUp(self):
+        super().setUp()
         self.series = Series.objects.create(
             slug=TRENDING, name="Github Trending", auto_publish=True
         )
@@ -198,7 +200,6 @@ class TrendingContinuationTests(TestCase):
         self.assertEqual(result["status"], "submitted")
         queries = discover.call_args.kwargs["queries"]
         self.assertTrue(all("is:public" in q and q.count(" OR ") <= 5 for q in queries))
-        self.assertTrue(any("llm" in q and "stars:0..99" in q for q in queries))
         self.assertTrue(any("pushed:2026-12-18..2026-12-24" in q for q in queries))
         self.assertEqual(
             [r["full_name"] for r in result["selected_repos"]], ["skipped-org/skipped"]
@@ -226,7 +227,7 @@ class TrendingContinuationTests(TestCase):
 
 
 @override_settings(STORAGES=TEST_STORAGES)
-class WeeklyEditorialTests(TestCase):
+class WeeklyEditorialTests(StarSourcesStub, TestCase):
     def test_window_includes_seven_complete_utc_dates(self):
         previous, first, last, tomorrow = [candidate(str(i)) for i in range(4)]
         previous.created_at = "2026-12-03T23:59:59Z"
@@ -235,7 +236,9 @@ class WeeklyEditorialTests(TestCase):
         tomorrow.created_at = "2026-12-11T00:00:00Z"
         pool = [previous, first, last, tomorrow]
         score_repository_signals(pool, ref_date=DAY)
-        self.assertEqual([r.weekly_event for r in pool], ["", "Launch", "Launch", ""])
+        self.assertEqual(
+            [r.weekly_event for r in pool], ["Stars", "Launch", "Launch", "Stars"]
+        )
         self.assertEqual(format_window_range(DAY, 1), "Dec 10, 2026")
         messages = _build_github_synthesis_messages([first, last], DAY)
         inputs = json.loads(messages[1]["content"])
@@ -289,22 +292,27 @@ class WeeklyEditorialTests(TestCase):
         self.assertIn("New capability", card["blurb"])
         self.assertLessEqual(len(card["blurb"]), 160)
 
-    def test_small_repo_can_lead_and_only_this_week_counts(self):
-        old = candidate("old", stars=1000000)
-        old.created_at = "2020-01-01T00:00:00Z"
-        old.latest_release_tag = "v1"
-        old.latest_release_published_at = "2024-01-01T00:00:00Z"
-        recent = candidate("large", stars=500000)
-        gem = release(candidate("tiny", "compiler", stars=0))
-        pool = [old, recent, gem]
+    def test_stars_gained_this_week_decide_the_order(self):
+        huge = candidate("huge", stars=500000)
+        huge.stars_gained = 40
+        huge.created_at = "2020-01-01T00:00:00Z"
+        climber = candidate("climber", "compiler", stars=9000)
+        climber.stars_gained = 3000
+        climber.created_at = "2024-01-01T00:00:00Z"
+        shipped = release(candidate("shipped", stars=200))
+        still = candidate("still", stars=0)
+        unknown = candidate("unknown", stars=70000)
+        unknown.stars_gained = None
+        pool = [huge, still, unknown, shipped, climber]
         score_repository_signals(pool, ref_date=DAY)
         selected, rest = select_repos_with_runner_ups(pool)
-        self.assertEqual(selected, [gem, recent])
+        self.assertEqual(selected, [climber, shipped, huge])
         self.assertEqual(rest, [])
-        self.assertTrue(gem.is_lead)
-        self.assertEqual(gem.section, "languages")
-        self.assertEqual(gem.weekly_date, "2026-12-09")
-        self.assertEqual(old.exclusion_reason, "no_weekly_event")
+        self.assertTrue(climber.is_lead)
+        self.assertEqual(climber.weekly_event, "Stars")
+        self.assertEqual(shipped.weekly_event, "Release")
+        self.assertEqual(still.exclusion_reason, "no_stars_gained")
+        self.assertEqual(unknown.exclusion_reason, "stars_not_measured")
 
     def test_current_discussion_can_surface_older_project(self):
         item = candidate("older", "robotics")
@@ -326,39 +334,25 @@ class WeeklyEditorialTests(TestCase):
         messages = _build_github_synthesis_messages([item], DAY)
         self.assertNotIn("Outdated announcement", messages[1]["content"])
         self.assertNotIn("v0.1.0", messages[1]["content"])
+        boosted = item.score
         item.hackerstack_discussions[0]["in_window"] = False
         score_repository_signals([item], ref_date=DAY)
-        self.assertEqual(item.exclusion_reason, "no_weekly_event")
+        self.assertEqual(item.weekly_event, "Stars")
+        self.assertEqual(boosted, item.score * 1.5)
 
-    def test_enrichment_ties_preserve_discovery_order_within_each_pool(self):
+    def test_enrichment_follows_rank_and_keeps_discovery_order_on_ties(self):
         first = candidate("zulu", stars=300)
         later = candidate("alpha", stars=300)
         small = candidate("yankee")
-        other_small = candidate("bravo")
-        strongest = release(candidate("victor", stars=300))
-        pool = [first, later, small, other_small, strongest]
+        strongest = candidate("victor", stars=900)
+        pool = [first, later, small, strongest]
         score_repository_signals(pool, ref_date=DAY)
-        self.assertEqual(
-            order_for_enrichment(pool), [small, strongest, other_small, first, later]
-        )
+        self.assertEqual(order_for_enrichment(pool), [strongest, first, later, small])
 
-    def test_discovery_and_enrichment_keep_small_and_established_candidates(self):
+    def test_discovery_covers_new_young_and_established_projects(self):
         queries = build_search_queries(DAY)
-        self.assertTrue(any("stars:0..99" in q and "created:" in q for q in queries))
-        self.assertTrue(any("pushed:" in q and "created:" not in q for q in queries))
-        self.assertFalse(
-            any("..99 " in q for q in build_search_queries(DAY, min_stars=100))
-        )
-        big = [candidate(f"big{i}", stars=500 + i) for i in range(20)]
-        small = candidate("small")
-        established = candidate("existing", stars=200)
-        established.enriched = False
-        established.created_at = "2010-01-01T00:00:00Z"
-        pool = big + [small, established]
-        score_repository_signals(pool, ref_date=DAY)
-        first = order_for_enrichment(pool)[:5]
-        self.assertIn(small, first)
-        self.assertIn(established, first)
+        for window in ("created:2026-12-04..", "created:2026-10-11..", "pushed:"):
+            self.assertTrue(any(window in q for q in queries), window)
 
     def test_full_issue_roles_visual_and_radar(self):
         series = Series.objects.create(
@@ -403,9 +397,11 @@ class WeeklyEditorialTests(TestCase):
         issue = Digest.objects.get(pk=result["digest_id"])
         self.assertEqual(issue.status, Digest.STATUS_PUBLISHED)
         sections = issue.payload_json["sections"]
-        self.assertEqual([s["heading"] for s in sections], list(SLOTS))
-        self.assertEqual(len(sections[2]["items"]), 3)
-        self.assertEqual(len(sections[3]["items"]), 1)
+        # Small projects get no reserved places when others gained far more stars.
+        self.assertEqual(
+            [s["heading"] for s in sections],
+            [s for s in SLOTS if s not in ("Climbing Fast", "Hidden Gems")],
+        )
         self.assertEqual(len(issue.payload_json["also_in_inbox"]), 2)
         self.assertEqual(issue.github_mentions.count(), 10)
         self.assertEqual(len({r["full_name"] for r in result["selected_repos"]}), 10)

@@ -848,6 +848,12 @@ def _normalize_repo_meta(raw_meta, field_prefix):
         "why_now": _clean_str("why_now", 180),
         "stars": _clean_int("stars") if raw_meta.get("stars") is not None else None,
         "forks": _clean_int("forks"),
+        "stars_gained": (
+            _clean_int("stars_gained")
+            if raw_meta.get("stars_gained") is not None
+            else None
+        ),
+        "newsletter_mentions": _clean_int("newsletter_mentions"),
         "avg_stars_per_day": _clean_float("avg_stars_per_day"),
         "age_days": _clean_int("age_days"),
         "language": _clean_str("language", 60),

@@ -51,13 +51,19 @@ The first command validates the content locally. The second requires the numbere
 
 The edition date is the last of seven UTC calendar days by default. The December 8 issue showed the value of actionable upgrade notes. Preserve which interfaces changed, what still works and one check a reader can run. Use a short note when a full decision card would repeat the story. Separate commits from published releases.
 
-The scheduled command searches public AI repositories, including new projects with fewer than 100 stars. A push gets a project inspected. Automated selection requires an AI signal and a repository creation, stable release or linked discussion in the edition window. Ranking uses technical evidence, the event, release details and independent discussions, with optional Jev review. These signals indicate editorial relevance. They cannot prove adoption.
+Trending ranks by **stars gained in the edition window**, cross-referenced with the newsletters cached in `NewsletterEmail` and the Hacker News and Lobsters threads in HackerStack. The score is the stars gained, plus half again if any newsletter mentioned the project, plus half again if there was a discussion. The rules live in `research/github_stars.py`.
+
+Candidates come from GitHub search, GitHub's own weekly Trending pages, repositories linked in that week's newsletters and discussions, and the release watchlist. The gain itself always comes from GitHub's daily star history (`/repos/{owner}/{repo}/stargazers/history`), so a backdated run measures the right week. A project whose gain could not be measured is left out, and the run fails if none could be. Its last day is partial when the job runs that morning.
+
+A mention counts when the newsletter or thread links to the repository or to a site carrying the project's name, or uses an unmistakable name such as `VoiceStudio`. A plain word like `orca` counts only next to its owner. Run the Morning Digest sync first, because only cached newsletters are searched.
+
+Substance, AI relevance and Jev act as filters and never change the order. They still remove curated lists, prompt collections and courses. One project per owner, three watchlist projects and two returning projects are the limits.
 
 Jev and the writer receive the same release excerpt, capped at 900 characters. For long notes the collector can reserve space for a later upgrade instruction that mentions a flag or code identifier. The writer gets only current discussions. Earlier discussions remain in the research record.
 
 Trending, Morning Digest, optional healthcare triage and HackerStack share the [pinned Jev version](../rohans_weblog/jev.py). To compare future GitHub runs, check each finding’s `jev_model`, `signal` and `novelty` together. An empty `jev_model` means the score has no recorded Jev version. Existing newsletter scores remain cached unless you use `--rescore`.
 
-Up to three Hidden Gems slots are available to qualifying projects under 100 stars. A small project can also lead. When candidates in the same group tie before inspection, their discovery order determines which get a README and release lookup first. Earlier features are checked across the published archive. Up to two can return with a fresh qualifying release. Previews, drafts and short runner-up links do not consume a project's first feature.
+Earlier features are checked across the published archive. Up to two can return with a fresh qualifying release. Previews, drafts and short runner-up links do not consume a project's first feature.
 
 The default is ten features plus up to two short radar links. Sections without a suitable story are omitted. Inspect the output without creating an edition or calling the writing models with `uv run python manage.py generate_github_roundup --dry-run --skip-jev --no-llm`. This still reads GitHub. Look at warnings and the API budget before interpreting a short issue.
 

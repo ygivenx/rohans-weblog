@@ -27,6 +27,7 @@ from urllib.request import Request, urlopen
 from django.urls import reverse
 from django.utils import timezone
 from research import github_editorial as editorial
+from research import github_stars as stars
 from research.github_trending import TRENDING
 from research.pipelines.github_weekly import (
     run_github_roundup_pipeline as run_github_roundup_pipeline,
@@ -688,7 +689,7 @@ class GitHubApiBudget:
         self.core_max_requests = (
             int(core_max_requests)
             if core_max_requests is not None
-            else (120 if self.is_authenticated else 45)
+            else (700 if self.is_authenticated else 58)
         )
         self._lock = threading.Lock()
         self._counts = {"search": 0, "core": 0}
@@ -773,6 +774,14 @@ class GitHubApiBudget:
                 remaining = min(remaining, self._remaining["core"])
             return max(0, remaining // 3)
 
+    def measurement_capacity(self):
+        """Star history requests available once inspection has its share."""
+        with self._lock:
+            remaining = self.core_max_requests - self._counts["core"]
+            if self._remaining["core"] is not None:
+                remaining = min(remaining, self._remaining["core"])
+            return max(0, remaining - min(150, self.core_max_requests // 2))
+
     def snapshot(self):
         with self._lock:
             return {
@@ -847,6 +856,8 @@ class RepoCandidate:
     # Scoring signals
     age_days: float = 1.0
     star_velocity: float = 0.0
+    stars_gained: int | None = None
+    newsletter_mentions: int = 0
     fork_ratio: float = 0.0
     recency_score: float = 0.0
     license_score: float = 0.0
@@ -1524,6 +1535,8 @@ def build_search_queries(ref_date, *, since_days=7, min_stars=0):
     end_str = target_date.isoformat()
 
     new = f"created:{start_str}..{end_str}"
+    young_start = (target_date - timedelta(days=60)).isoformat()
+    young = f"created:{young_start}..{end_str}"
     recent = f"pushed:{start_str}..{end_str}"
     common = "archived:false fork:false is:public"
     floor = f"stars:>={stars}"
@@ -1534,14 +1547,9 @@ def build_search_queries(ref_date, *, since_days=7, min_stars=0):
     )
     queries = [
         f"{terms} in:name,description,topics {period} {floor} {common}"
-        for period in (new, recent)
+        for period in (new, young, recent)
         for terms in cohorts
     ]
-    if stars < editorial.GEM_LIMIT:
-        queries.insert(
-            1,
-            f"llm OR agent OR inference OR evals in:name,description,topics {new} stars:{stars}..{editorial.GEM_LIMIT - 1} {common}",
-        )
     return queries
 
 
@@ -1646,15 +1654,10 @@ def discover_repositories(
     by_key = {}
     succeeded = 0
     for q_idx, q in enumerate(search_queries):
-        small_query = f"..{editorial.GEM_LIMIT - 1} " in q
         qs = urlencode(
             {
                 "q": q,
-                "sort": (
-                    "updated"
-                    if "pushed:" in q or (small_query and " OR " in q)
-                    else "stars"
-                ),
+                "sort": "stars",
                 "order": "desc",
                 "per_page": max(1, min(100, int(per_page))),
             }
@@ -1698,9 +1701,7 @@ def discover_repositories(
                 warnings.append(msg)
 
         reason = "search_breakout" if q_idx == 0 else "search_topic"
-        if small_query:
-            reason = "small_project"
-        elif "pushed:" in q:
+        if "pushed:" in q:
             reason = "recent_activity"
         for raw_item in (data or {}).get("items") or []:
             cand = _candidate_from_search_item(raw_item, discovery_reason=reason)
@@ -2469,7 +2470,7 @@ def analyze_repo_substance(repo):
 
 
 def score_repository_signals(candidates, *, ref_date=None, since_days=7):
-    """Rank evidence in the edition window. Lifetime popularity is context only."""
+    """Rank by stars gained in the window, raised by newsletter and HN mentions."""
     window_start, ref_dt = _edition_window_bounds(ref_date, since_days=since_days)
     window_days = max(1, int(since_days))
 
@@ -2505,31 +2506,25 @@ def score_repository_signals(candidates, *, ref_date=None, since_days=7):
         discussions = editorial.in_week_discussions(repo)
         launched = created_dt and window_start <= created_dt <= ref_dt
         repo.weekly_event = repo.weekly_date = ""
-        event_weight = 0.0
         if in_window_release:
-            event_weight = 0.30
             repo.weekly_event, repo.weekly_date = "Release", rel_dt.date().isoformat()
         elif launched:
-            event_weight = 0.20
             repo.weekly_event, repo.weekly_date = (
                 "Launch",
                 created_dt.date().isoformat(),
             )
         elif discussions:
-            event_weight = 0.12
             repo.weekly_event, repo.weekly_date = "Discussion", discussions[0]["date"]
+        elif repo.stars_gained:
+            repo.weekly_event, repo.weekly_date = "Stars", ref_dt.date().isoformat()
+        # Substance and relevance decide who is eligible, never who ranks higher.
         analyze_repo_substance(repo)
-        # A push qualifies a project for inspection, never for publication by itself.
-        if repo.enriched and not repo.weekly_event and not repo.exclusion_reason:
-            repo.exclusion_reason = "no_weekly_event"
-        independent = min(0.20, 0.12 * len(discussions))
-        detail = 0.05 if in_window_release and repo.latest_release_body else 0
-        repo.deterministic_score = (
-            0.0
-            if repo.exclusion_reason
-            else round(
-                0.45 * repo.substance_score + event_weight + independent + detail, 4
+        if not repo.stars_gained and not repo.exclusion_reason:
+            repo.exclusion_reason = (
+                "stars_not_measured" if repo.stars_gained is None else "no_stars_gained"
             )
+        repo.deterministic_score = (
+            0.0 if repo.exclusion_reason else stars.rank_score(repo)
         )
         if not repo.jev_scored:
             repo.section = classify_repo_section(repo)
@@ -2767,9 +2762,14 @@ def lookup_hackerstack_corroboration(candidates, *, ref_date=None, since_days=7)
         qs = (
             Resource.objects.filter(is_active=True, url__icontains="github.com")
             .exclude(llm_relevant=False)
-            .prefetch_related("evidence")
+            .order_by("-score", "id")
         )
-        resources = list(qs[:1500])
+        matched = [
+            pk
+            for pk, url in qs.values_list("pk", "url")
+            if _extract_repo_slug_from_url(url) in by_key
+        ]
+        resources = list(qs.filter(pk__in=matched).prefetch_related("evidence"))
     except Exception as exc:
         logger.debug("HackerStack corroboration unavailable: %s", exc)
         return {}
@@ -2946,19 +2946,14 @@ def select_repos_with_runner_ups(
     max_watchlist_slots=MAX_WATCHLIST_SLOTS,
     max_returning_releases=MAX_RETURNING_RELEASES,
 ):
-    """Prioritize demonstrated utility. Reserve room for overlooked work, not topics."""
+    """Take the highest ranked projects. Jev can reject one but never reorder them."""
     eligible = []
     for r in candidates:
         if r.exclusion_reason or r.substance_kind == "none" or not r.weekly_event:
             continue
-        if jev_used and r.jev_scored:
-            if r.p_signal < min_signal:
-                continue
-            r.score = round(
-                0.65 * r.deterministic_score + 0.20 * r.p_signal + 0.15 * r.p_novelty, 4
-            )
-        else:
-            r.score = r.deterministic_score
+        if jev_used and r.jev_scored and r.p_signal < min_signal:
+            continue
+        r.score = r.deterministic_score
         eligible.append(r)
 
     eligible.sort(key=lambda r: (-r.score, r.canonical_key))
@@ -2986,14 +2981,6 @@ def select_repos_with_runner_ups(
         chosen.add(repo.canonical_key)
 
     fresh = [r for r in eligible if not r.major_release_return]
-    if fresh:
-        pick(fresh[0])
-    target = min(3, max_items // 2)
-    for r in fresh[1:]:
-        if target and r.stars < editorial.GEM_LIMIT and not r.is_watchlist:
-            before = len(selected)
-            pick(r)
-            target -= len(selected) - before
     for r in eligible:
         pick(r)
     editorial.assign_slots(selected)
@@ -3283,8 +3270,13 @@ def build_github_tickers(selected, *, total_scanned, ref_date, since_days=7):
         {"name": "New Repos", "value": str(breakout_count), "change": ""},
         {"name": "Releases", "value": str(release_count), "change": ""},
         {
-            "name": "Hidden Gems",
-            "value": str(sum(r.slot == "Hidden Gems" for r in selected)),
+            "name": "Stars Gained",
+            "value": f"{sum(r.stars_gained or 0 for r in selected):,}",
+            "change": "",
+        },
+        {
+            "name": "Cross-checked",
+            "value": f"{sum(editorial.cross_referenced(r) for r in selected)}/{len(selected)}",
             "change": "",
         },
         {
@@ -3441,6 +3433,8 @@ def _build_repo_meta(
         "full_name": _plain_text(repo.full_name, max_len=160),
         "stars": int(repo.stars),
         "forks": int(repo.forks),
+        "stars_gained": repo.stars_gained,
+        "newsletter_mentions": repo.newsletter_mentions,
         "avg_stars_per_day": round(float(repo.star_velocity), 1),
         "age_days": int(round(repo.age_days)),
         "language": clean_lang or "Multi-language",
@@ -3625,6 +3619,8 @@ def _build_github_synthesis_messages(
                         "description": r.description,
                         "weekly_evidence": editorial.why_now(r),
                         "editorial_role": r.slot,
+                        "stars_gained_in_window": r.stars_gained,
+                        "newsletters_mentioning": r.newsletter_mentions,
                         "open_issues": r.open_issues,
                         "age_days": r.age_days,
                         "language": r.language or "Multi-language",
@@ -3677,13 +3673,15 @@ def _build_github_synthesis_messages(
         "- Attribute maintainer-reported benchmark or speed claims explicitly (e.g. "
         "'Maintainer benchmarks report...') and include their stated hardware, workload, "
         "and baseline — or note when baseline/hardware context is omitted.\n"
-        "- Never describe lifetime average stars/day as weekly star growth. Never claim tests "
+        "- stars_gained_in_window is measured from GitHub's star history. Use it at most "
+        "once per story and never as proof of quality. Never claim tests "
         "pass merely because test files exist. For a release, use release_notes as evidence "
         "of changes and the README as background only.\n"
         "- Lead with what people can now do, how it works, and who benefits. "
         "Use weekly_evidence for timing. A launch or a discussion alone does not prove adoption. "
         "Use the supplied topic headings and cover every repo_key exactly once. "
         "For Hidden Gems, explain the overlooked use case. For The Rabbit Hole, explain the mechanism step by step. "
+        "For Climbing Fast, explain what the project does and why people are adopting it now, only where the evidence says so. "
         "For From the Archive, explain what is new in the current release. "
         "For The Big Shift, explain the practical consequence with specific evidence.\n"
         "- Give the reader one specific check to run or decision to make. When release "
