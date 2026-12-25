@@ -7,6 +7,7 @@ app_name = "blog"
 urlpatterns = [
     path("", views.feed_list, name="index"),
     path("digests/", views.digest_index, name="digest_index"),
+    path("digests/rss/", views.digest_rss, name="digest_rss"),
     # Weekly was a separate archive. Its dates do not match the numbered editions.
     re_path(
         r"^digests/github-weekly/projects/.*$",
@@ -62,8 +63,10 @@ urlpatterns = [
     path("briefings/<slug:slug>/", views.briefing_detail, name="briefing_detail"),
     path("products/", views.products_list, name="products_list"),
     path("posts/", views.post_list, name="post_list"),
+    path("posts/rss/", views.post_rss, name="post_rss"),
     path("posts/<slug:slug>/", views.post_detail, name="post_detail"),
     path("til/", views.til_list, name="til_list"),
+    path("til/rss/", views.til_rss, name="til_rss"),
     path("til/<slug:slug>/", views.til_detail, name="til_detail"),
     path("feed/<slug:slug>/", views.feed_detail, name="feed_detail"),
     path("tags/<slug:slug>/", views.tag_detail, name="tag_detail"),

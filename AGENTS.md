@@ -31,6 +31,7 @@ This is a Django monorepo-style app.
 - `/posts/` and `/posts/<slug>/` — Blog posts listing and detail
 - `/til/` and `/til/<slug>/` — TIL listing and detail
 - `/feed/<slug>/` — Individual feed item detail
+- `/posts/rss/`, `/til/rss/`, `/digests/rss/`, `/briefings/rss/` — RSS feeds
 - `/products/` — Product updates listing
 - `/tags/<slug>/` — Content filtered by tag
 - `/search/` — Full-text search
