@@ -50,4 +50,6 @@
 {% else %}
     <p>No blog posts yet.</p>
 {% endif %}
+
+<p class="back-link"><a href="{% url 'blog:post_rss' %}">RSS feed</a></p>
 {% endblock %}

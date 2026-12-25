@@ -23,4 +23,6 @@
 </ul>
 
 {% include 'blog/_subscribe_box.html' with subscribe_source="digests" subscribe_title="Get new digests in your inbox" subscribe_copy="Short, high-signal roundups on AI, markets, and engineering — no spam." %}
+
+<p class="back-link"><a href="{% url 'blog:digest_rss' %}">RSS feed</a></p>
 {% endblock %}

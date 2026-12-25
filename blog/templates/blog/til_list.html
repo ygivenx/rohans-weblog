@@ -44,4 +44,6 @@
 {% else %}
     <p>No TIL entries yet.</p>
 {% endif %}
+
+<p class="back-link"><a href="{% url 'blog:til_rss' %}">RSS feed</a></p>
 {% endblock %}

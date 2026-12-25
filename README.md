@@ -11,7 +11,7 @@ A Django-based personal blog with support for blog posts, TIL entries, bookmarks
 - LaTeX math rendering with MathJax
 - Syntax highlighting for code blocks
 - Tag system
-- RSS feeds (coming soon)
+- RSS feeds for posts (`/posts/rss/`), TILs (`/til/rss/`), digests (`/digests/rss/`) and daily briefings (`/briefings/rss/`)
 
 ## Local Development
 

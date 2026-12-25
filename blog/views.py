@@ -1,4 +1,5 @@
 import os
+import re
 import uuid
 import json
 
@@ -17,6 +18,7 @@ from django.http import (
 )
 from django.shortcuts import render, get_object_or_404, redirect
 from django.core.paginator import Paginator
+from django.urls import reverse
 from django.utils.feedgenerator import Rss201rev2Feed
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.text import get_valid_filename
@@ -413,34 +415,136 @@ def briefing_detail(request, slug):
     return _render_briefing_response(request, briefing)
 
 
-def briefing_rss(request):
-    """RSS 2.0 feed of published Daily Intelligence Briefings."""
+# XML 1.0 forbids these characters, and feedgenerator raises if it meets one.
+_XML_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0B\x0C\x0E-\x1F]")
+_ROOT_RELATIVE_URL_RE = re.compile(r'(<(?:a|img)\b[^>]*?\s(?:href|src)=")/(?!/)')
+
+
+def _feed_html(request, content):
+    """Render markdown for a feed reader, where root-relative URLs would break."""
+    root = request.build_absolute_uri("/")
+    return _ROOT_RELATIVE_URL_RE.sub(
+        lambda match: match.group(1) + root, render_markdown(content)
+    )
+
+
+def _rss_response(request, *, title, path, description, items):
+    """Build an RSS 2.0 response. Each item needs title, url, description, pubdate."""
     feed = Rss201rev2Feed(
-        title="Rohan Singh's Daily Intelligence Briefing",
-        link=request.build_absolute_uri("/briefings/"),
-        description="Autonomous daily synthesis of frontier AI, markets, systems, and global intelligence — Generated with ❤️ from Seattle, WA.",
+        title=title,
+        link=request.build_absolute_uri(path),
+        description=description,
         language="en-us",
     )
-    briefings = (
-        DailyBriefing.objects.filter(is_published=True)
-        .defer("sanitized_html")
-        .order_by("-briefing_date", "-created_date")[:20]
-    )
-    for b in briefings:
-        item_url = request.build_absolute_uri(b.get_absolute_url())
-        summary_html = render_markdown(b.executive_summary_md)
+    for item in items:
+        item_url = request.build_absolute_uri(item["url"])
         feed.add_item(
-            title=b.title,
+            title=_XML_CONTROL_CHARS_RE.sub("", item["title"]),
             link=item_url,
-            description=summary_html,
+            description=_XML_CONTROL_CHARS_RE.sub("", item["description"]),
             unique_id=item_url,
-            pubdate=b.created_date,
+            pubdate=item["pubdate"],
+            categories=item.get("categories", ()),
         )
     response = HttpResponse(
         feed.writeString("utf-8"), content_type="application/rss+xml; charset=utf-8"
     )
     response["Cache-Control"] = "public, max-age=300"
     return response
+
+
+def briefing_rss(request):
+    """RSS 2.0 feed of published Daily Intelligence Briefings."""
+    briefings = (
+        DailyBriefing.objects.filter(is_published=True)
+        .defer("sanitized_html")
+        .order_by("-briefing_date", "-created_date")[:FEED_PER_PAGE]
+    )
+    return _rss_response(
+        request,
+        title="Rohan Singh's Daily Intelligence Briefing",
+        path=reverse("blog:briefing_list"),
+        description="Autonomous daily synthesis of frontier AI, markets, systems, and global intelligence — Generated with ❤️ from Seattle, WA.",
+        items=[
+            {
+                "title": b.title,
+                "url": b.get_absolute_url(),
+                "description": _feed_html(request, b.executive_summary_md),
+                "pubdate": b.created_date,
+            }
+            for b in briefings
+        ],
+    )
+
+
+def post_rss(request):
+    """RSS 2.0 feed of published blog posts."""
+    posts = BlogPost.objects.filter(is_published=True).order_by(
+        "-published_date", "-created_date"
+    )[:FEED_PER_PAGE]
+    return _rss_response(
+        request,
+        title="Rohan Singh's Weblog: Writing",
+        path=reverse("blog:post_list"),
+        description="Blog posts on AI, software, and field notes.",
+        items=[
+            {
+                "title": post.title,
+                "url": reverse("blog:post_detail", args=[post.slug]),
+                "description": _feed_html(request, post.content),
+                "pubdate": post.published_date or post.created_date,
+            }
+            for post in posts
+        ],
+    )
+
+
+def til_rss(request):
+    """RSS 2.0 feed of TIL entries. TILs have no draft state, so all are public."""
+    tils = TIL.objects.order_by("-created_date")[:FEED_PER_PAGE]
+    return _rss_response(
+        request,
+        title="Rohan Singh's Weblog: Today I Learned",
+        path=reverse("blog:til_list"),
+        description="Short notes on things I learned.",
+        items=[
+            {
+                "title": til.title,
+                "url": reverse("blog:til_detail", args=[til.slug]),
+                "description": _feed_html(request, til.content),
+                "pubdate": til.created_date,
+            }
+            for til in tils
+        ],
+    )
+
+
+def digest_rss(request):
+    """RSS 2.0 feed of published digests across all active series."""
+    digests = (
+        Digest.objects.filter(status=Digest.STATUS_PUBLISHED, series__is_active=True)
+        .select_related("series")
+        .order_by("-digest_date", "-created_date")[:FEED_PER_PAGE]
+    )
+    items = []
+    for digest in digests:
+        payload = digest.payload_json if isinstance(digest.payload_json, dict) else {}
+        items.append(
+            {
+                "title": payload.get("edition_headline") or digest.title,
+                "url": digest.get_absolute_url(),
+                "description": _feed_html(request, digest.body_md),
+                "pubdate": digest.published_at or digest.created_date,
+                "categories": [digest.series.name],
+            }
+        )
+    return _rss_response(
+        request,
+        title="Rohan Singh's Weblog: Digests",
+        path=reverse("blog:digest_index"),
+        description="Recurring roundups, compiled by my agents and reviewed before they go up.",
+        items=items,
+    )
 
 
 @csrf_exempt
