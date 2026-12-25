@@ -1,10 +1,16 @@
+import base64
 import io
 import json
-from datetime import date, datetime, timezone as dt_timezone
+import os
+from datetime import date, datetime, timedelta, timezone as dt_timezone
+from http.client import IncompleteRead
 from unittest.mock import patch
 from urllib.error import HTTPError
 
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase
+from django.utils import timezone
 
 from blog.github_roundup import (
     GitHubApiBudget,
@@ -12,7 +18,7 @@ from blog.github_roundup import (
     RepoCandidate,
     score_repository_signals,
 )
-from blog.models import NewsletterEmail
+from blog.models import Digest, NewsletterEmail, Series
 from hackerstack.models import Evidence, Resource
 from research import github_stars as stars
 
@@ -99,6 +105,18 @@ class StarGainTests(TestCase):
         self.assertEqual(opened.call_count, 10)
         self.assertGreaterEqual(budget.enrichment_capacity(), 3)
 
+    def test_trending_gain_stands_in_for_a_failed_lookup(self):
+        def down(request, timeout):
+            raise HTTPError(request.full_url, 422, "no", {}, io.BytesIO(b""))
+
+        shown, hidden = repo("acme/shown"), repo("acme/hidden")
+        self.measure([shown, hidden], down, fallback={"acme/shown": 900})
+        self.assertEqual(shown.stars_gained, 900)
+        self.assertIsNone(hidden.stars_gained)
+        # Without one, an edition of only this week's launches must not go out.
+        with self.assertRaises(GitHubRoundupError):
+            self.measure([repo("acme/shown"), repo("acme/hidden")], down)
+
     def test_trending_page_parsing(self):
         page = """
         <article class="Box-row"><a href="/sponsors/acme">Sponsor</a>
@@ -180,3 +198,170 @@ class CrossReferenceTests(TestCase):
             self.assertRaises(GitHubRoundupError),
         ):
             stars.gather([repo("known/project")], **kwargs)
+
+
+class ScheduledRunTests(TestCase):
+    """The Thursday command, with only the network replaced."""
+
+    def setUp(self):
+        self.today = timezone.now().astimezone(dt_timezone.utc).date()
+        self.broken = set()
+        self.calls = {}
+        self.sleeps = []
+        Series.objects.update_or_create(
+            slug="github-trending",
+            defaults={
+                "name": "GitHub AI Trending",
+                "is_active": True,
+                "auto_publish": True,
+            },
+        )
+
+    def item(self, slug):
+        owner, name = slug.split("/")
+        return {
+            "full_name": slug,
+            "name": name,
+            "owner": {"login": owner},
+            "html_url": f"https://github.com/{slug}",
+            "description": "Local LLM agent runtime with MCP tools",
+            "stargazers_count": 20000,
+            "forks_count": 900,
+            "language": "Python",
+            "license": {"spdx_id": "MIT"},
+            "topics": ["llm", "agent"],
+            "created_at": "2025-01-01T00:00:00Z",
+            "pushed_at": f"{self.today}T01:00:00Z",
+        }
+
+    def respond(self, request, timeout=None):
+        url = request.full_url
+        count = self.calls[url] = self.calls.get(url, 0) + 1
+        if "github.com/trending" in url:
+            return io.BytesIO(
+                b'<article><h2><a href="/trend0/agent-kit">x</a></h2>'
+                b"5,000 stars this week</article>"
+            )
+        if "/search/repositories" in url:
+            items = [self.item(f"owner{i}/agent-tool-{i}") for i in range(14)]
+            return io.BytesIO(json.dumps({"items": items}).encode())
+        slug, _, rest = url.split("/repos/", 1)[1].partition("/")
+        name, _, rest = rest.partition("/")
+        kind = rest.split("?")[0]
+        if kind in self.broken:
+            raise HTTPError(
+                url,
+                403,
+                "Forbidden",
+                {"X-RateLimit-Remaining": "0"},
+                io.BytesIO(b"API rate limit exceeded"),
+            )
+        if count == 1 and slug == "owner1":
+            raise ConnectionResetError("dropped")
+        if count == 1 and slug == "owner2":
+            raise IncompleteRead(b"")
+        if count == 1 and slug == "owner3":
+            raise HTTPError(
+                url,
+                403,
+                "Forbidden",
+                {"X-RateLimit-Remaining": "4000", "Retry-After": "30"},
+                io.BytesIO(b"You have exceeded a secondary rate limit"),
+            )
+        if kind == "stargazers/history":
+            sunday = self.today - timedelta(days=(self.today.weekday() + 1) % 7)
+            stars_a_day = 700 if slug == "trend0" else 100 + int(slug[5:])
+            weeks = [
+                week(sunday - timedelta(weeks=n), [stars_a_day] * 7) for n in range(2)
+            ]
+            return io.BytesIO(json.dumps(weeks).encode())
+        if kind == "readme":
+            text = (
+                f"# {name}\n\nA local LLM agent runtime with MCP tools for {slug}.\n\n"
+                "## Installation\n```bash\npip install agent-kit\n```\n\n"
+                + "It runs tools, keeps traces and replays failed agent steps. " * 12
+            )
+            body = {
+                "encoding": "base64",
+                "content": base64.b64encode(text.encode()).decode(),
+            }
+            return io.BytesIO(json.dumps(body).encode())
+        if kind == "contents":
+            files = ["pyproject.toml", "src", "tests", "README.md", "LICENSE"]
+            return io.BytesIO(json.dumps([{"name": f} for f in files]).encode())
+        if kind == "releases":
+            return io.BytesIO(b"[]")
+        return io.BytesIO(json.dumps(self.item(f"{slug}/{name}")).encode())
+
+    def run_job(self):
+        out = io.StringIO()
+        env = {"GITHUB_TOKEN": "test", "JEV_API_KEY": "", "OPENAI_API_KEY": ""}
+        with (
+            patch.dict(os.environ, env),
+            patch("blog.github_roundup.urlopen", side_effect=self.respond),
+            patch("research.github_stars.urlopen", side_effect=self.respond),
+            patch("blog.github_roundup.time.sleep", side_effect=self.sleeps.append),
+        ):
+            call_command(
+                "generate_github_roundup",
+                "--require-edition",
+                "--require-token",
+                stdout=out,
+            )
+        return out.getvalue()
+
+    def test_dropped_connections_and_burst_limits_do_not_stop_the_edition(self):
+        newsletter(
+            "a@x.com", "See https://github.com/owner0/agent-tool-0", day=self.today
+        )
+        output = self.run_job()
+        self.assertIn("status=published", output)
+        digest = Digest.objects.get(digest_date=self.today)
+        self.assertEqual(digest.status, Digest.STATUS_PUBLISHED)
+        ranked = list(
+            digest.github_mentions.order_by("pk").values_list("repository", flat=True)
+        )
+        self.assertEqual(len(ranked), 10)
+        self.assertIn("trend0/agent-kit", ranked)
+        # 700 stars and a newsletter outrank 707 to 791 without one.
+        self.assertIn("owner0/agent-tool-0", ranked)
+        self.assertNotIn("owner1/agent-tool-1", ranked)
+        self.assertTrue(any(30 <= pause <= 32 for pause in self.sleeps))
+
+    def test_request_limit_fails_the_job_instead_of_publishing_a_short_edition(self):
+        self.broken = {"contents"}
+        with self.assertRaises(CommandError):
+            self.run_job()
+        self.assertFalse(Digest.objects.exists())
+
+        self.broken = set()
+        self.assertIn("status=published", self.run_job())
+
+    def test_newsletter_gap_is_filled_without_touching_the_morning_digest(self):
+        mail = {
+            "id": "<gap@x.com>",
+            "date": self.today.isoformat(),
+            "sender": "A",
+            "sender_email": "a@x.com",
+            "subject": "Tools",
+            "body": "See https://github.com/owner0/agent-tool-0",
+            "links": [],
+        }
+        with patch(
+            "blog.morning_digest.fetch_newsletters_from_gmail",
+            return_value={"checked": True, "newsletters": [mail], "skipped_cached": 4},
+        ) as fetch:
+            out = io.StringIO()
+            call_command(
+                "sync_newsletters",
+                "--cache",
+                "--days",
+                "7",
+                "--limit",
+                "300",
+                stdout=out,
+            )
+        self.assertEqual(fetch.call_args.kwargs["since_days"], 7)
+        self.assertIn("1 new, 4 already stored", out.getvalue())
+        self.assertEqual(NewsletterEmail.objects.count(), 1)
+        self.assertFalse(Digest.objects.exists())

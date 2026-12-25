@@ -11,6 +11,7 @@ import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone as dt_timezone
+from http.client import HTTPException
 from urllib.parse import quote, unquote, urlsplit
 from urllib.request import Request, urlopen
 
@@ -67,7 +68,7 @@ def parse_trending(page):
 
 
 def fetch_trending(*, since_days=7, warnings=None):
-    """Candidates only. Every gain is measured again through the star history API."""
+    """Candidates, with the gains GitHub shows. Star history replaces these."""
     period = "daily" if since_days <= 1 else "weekly" if since_days <= 7 else "monthly"
     rows = {}
     for language in TRENDING_LANGUAGES:
@@ -77,7 +78,7 @@ def fetch_trending(*, since_days=7, warnings=None):
         try:
             with urlopen(request, timeout=20) as response:
                 rows.update(parse_trending(response.read().decode("utf-8", "replace")))
-        except (OSError, ValueError) as exc:
+        except (OSError, HTTPException, ValueError) as exc:
             logger.warning("GitHub Trending page failed (%s): %s", language, exc)
     if not rows and warnings is not None:
         warnings.append("GitHub Trending pages gave no candidates")
@@ -183,10 +184,23 @@ def gain_from_history(weeks, first_day, last_day, *, requested):
 
 
 def measure_star_gains(
-    candidates, *, first_day, last_day, token=None, budget=None, warnings=None
+    candidates,
+    *,
+    first_day,
+    last_day,
+    token=None,
+    budget=None,
+    warnings=None,
+    fallback=None,
 ):
-    """Set stars_gained from GitHub's daily star history, one request per project."""
+    """Set stars_gained from GitHub's daily star history, one request per project.
+
+    `fallback` holds the gains shown on GitHub Trending for the same window. It
+    fills in for a failed lookup, so an outage can't drop the week's top projects.
+    """
     from blog import github_roundup as github
+
+    fallback = fallback or {}
 
     today = timezone.now().astimezone(dt_timezone.utc).date()
     pending = []
@@ -234,7 +248,20 @@ def measure_star_gains(
     )
     for key, gain in gains.items():
         by_key[key].stars_gained = gain
-    return sum(gain is not None for gain in gains.values())
+    measured = sum(gain is not None for gain in gains.values())
+    filled = 0
+    for repo in pending:
+        if repo.stars_gained is None and repo.canonical_key in fallback:
+            repo.stars_gained = fallback[repo.canonical_key]
+            filled += 1
+    if filled and warnings is not None:
+        warnings.append(f"Used GitHub Trending's own star gain for {filled} projects")
+    if measured * 2 < len(by_key) and not filled:
+        # Ranking what is left would publish only the projects launched this week.
+        raise github.GitHubRoundupError(
+            f"Star history worked for only {measured} of {len(by_key)} projects"
+        )
+    return measured
 
 
 def _each(call, keys, label, warnings):
@@ -404,8 +431,12 @@ def gather(candidates, *, ref_date: date, since_days, token, budget, warnings):
             r.canonical_key,
         )
     )
+    # Trending always describes the seven days up to now.
+    today = timezone.now().astimezone(dt_timezone.utc).date()
+    same_window = since_days == 7 and end.date() >= today
     measured = measure_star_gains(
         pool,
+        fallback=trending if same_window else None,
         first_day=start.date(),
         last_day=end.date(),
         token=token,

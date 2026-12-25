@@ -53,9 +53,11 @@ The edition date is the last of seven UTC calendar days by default. The December
 
 Trending ranks by **stars gained in the edition window**, cross-referenced with the newsletters cached in `NewsletterEmail` and the Hacker News and Lobsters threads in HackerStack. The score is the stars gained, plus half again if any newsletter mentioned the project, plus half again if there was a discussion. The rules live in `research/github_stars.py`.
 
-Candidates come from GitHub search, GitHub's own weekly Trending pages, repositories linked in that week's newsletters and discussions, and the release watchlist. The gain itself always comes from GitHub's daily star history (`/repos/{owner}/{repo}/stargazers/history`), so a backdated run measures the right week. A project whose gain could not be measured is left out, and the run fails if none could be. Its last day is partial when the job runs that morning.
+The job first runs `sync_newsletters --cache`, which stores any newsletter the daily digest missed that week. If Gmail is down, the edition still goes ahead with what is cached.
 
-A mention counts when the newsletter or thread links to the repository or to a site carrying the project's name, or uses an unmistakable name such as `VoiceStudio`. A plain word like `orca` counts only next to its owner. Run the Morning Digest sync first, because only cached newsletters are searched.
+Candidates come from GitHub search, GitHub's own weekly Trending pages, repositories linked in that week's newsletters and discussions, and the release watchlist. The gain itself always comes from GitHub's daily star history (`/repos/{owner}/{repo}/stargazers/history`), so a backdated run measures the right week. If a lookup fails during the scheduled run, the gain shown on GitHub Trending stands in for it. A project with neither is left out. The run fails, and Dagu retries it, when most lookups fail with nothing to stand in, or when GitHub's request limit leaves an edition short. Its last day is partial when the job runs that morning.
+
+A mention counts when the newsletter or thread links to the repository or to a site carrying the project's name, or uses an unmistakable name such as `VoiceStudio`. A plain word like `orca` counts only next to its owner. Only cached newsletters are searched, so run `sync_newsletters --cache` before a manual run.
 
 Substance, AI relevance and Jev act as filters and never change the order. They still remove curated lists, prompt collections and courses. One project per owner, three watchlist projects and two returning projects are the limits.
 

@@ -10,6 +10,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 import html as html_lib
+from http.client import HTTPException
 import ipaddress
 import json
 import logging
@@ -20,7 +21,7 @@ import re
 import threading
 import time
 from textwrap import shorten
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import quote_plus, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
@@ -1411,6 +1412,7 @@ def _github_get_json_with_backoff(
     budget=None,
     resource="core",
     max_retry_wait=5.0,
+    max_secondary_wait=90.0,
 ):
     """GET JSON from GitHub REST API with quota tracking, retry/backoff, and circuit breaking."""
     headers = _github_headers(token=token)
@@ -1452,6 +1454,28 @@ def _github_get_json_with_backoff(
             )
 
             if is_rate_limit:
+                # A burst limit clears within about a minute while quota remains.
+                # GitHub asks clients without a Retry-After to wait 60 seconds.
+                if (
+                    exc.code == 403
+                    and str(remaining).strip() != "0"
+                    and attempt < max_attempts
+                ):
+                    try:
+                        pause = max(0.0, float(retry_after_raw or 60))
+                    except ValueError:
+                        pause = 60.0
+                    if pause <= max_secondary_wait:
+                        logger.warning(
+                            "%s hit a burst limit (attempt %d/%d); retrying in %.0fs",
+                            label,
+                            attempt,
+                            max_attempts,
+                            pause,
+                        )
+                        time.sleep(pause + random.uniform(0.1, 2.0))
+                        continue
+
                 wait_seconds = None
                 reset_ts = None
                 if retry_after_raw:
@@ -1503,7 +1527,8 @@ def _github_get_json_with_backoff(
                 raise GitHubRoundupError(
                     f"{label} HTTP {exc.code}: {err_body or exc.reason}"
                 ) from exc
-        except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except (OSError, HTTPException, ValueError) as exc:
+            # urllib raises dropped connections and truncated bodies unwrapped.
             last_exc = exc
             if attempt >= max_attempts:
                 raise GitHubRoundupError(

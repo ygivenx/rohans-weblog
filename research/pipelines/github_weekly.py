@@ -271,6 +271,15 @@ def run_github_roundup_pipeline(
         jev_used=jev_used,
         max_items=max_items,
     )
+    if (
+        budget.is_authenticated
+        and len(selected) < max_items
+        and budget.is_rate_limited("core")
+    ):
+        # Editions publish on their own, so fail and let the scheduler retry.
+        raise github.GitHubRoundupError(
+            f"GitHub's request limit left only {len(selected)} of {max_items} projects"
+        )
     selected_keys = {repo.canonical_key for repo in selected}
     record_findings(
         {
