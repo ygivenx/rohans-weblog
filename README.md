@@ -43,17 +43,12 @@ A Django-based personal blog with support for blog posts, TIL entries, bookmarks
    uv run python manage.py createsuperuser
    ```
 
-5. Import existing posts (optional):
-   ```bash
-   uv run python manage.py import_posts
-   ```
-
-6. Run the development server:
+5. Run the development server:
    ```bash
    uv run python manage.py runserver
    ```
 
-7. Visit `http://127.0.0.1:8000/` in your browser.
+6. Visit `http://127.0.0.1:8000/` in your browser.
 
 ## Deployment to Hostinger
 
@@ -87,7 +82,6 @@ rohans-weblog/
 │   ├── settings.py         # Django settings
 │   ├── urls.py             # Root URL configuration
 │   └── wsgi.py            # WSGI configuration
-├── content/               # Source markdown files (for import)
 ├── static/                # Static files (images, CSS)
 ├── build.sh               # Build script for production-style setup
 ├── Procfile               # Optional process file (legacy)
@@ -102,14 +96,18 @@ See the [research and publishing guide](research/README.md) for run history,
 draft revisions, visual explainers and the manual Medical Weekly workflow.
 
 ### Import Posts
+
+Posts live in the database. To import markdown files with YAML frontmatter,
+point the command at the folder that holds them:
+
 ```bash
-uv run python manage.py import_posts
+uv run python manage.py import_posts --posts-dir /path/to/posts
 ```
 
 Options:
 - `--update`: Update existing posts
 - `--skip-existing`: Skip posts that already exist
-- `--posts-dir`: Custom directory path (default: `content/posts`)
+- `--posts-dir`: Folder of markdown files to import (needed, because the default `content/posts` is no longer in the repository)
 
 ## Environment Variables
 
