@@ -50,7 +50,6 @@ rohans_weblog/
   settings.py      # Django settings
   urls.py          # Root URL configuration
 
-content/posts/     # Markdown source files (legacy Hugo)
 static/            # Static assets (CSS, images)
 ```
 
@@ -68,8 +67,8 @@ uv sync
 # Run development server
 uv run python manage.py runserver
 
-# Import markdown posts from content/posts/
-uv run python manage.py import_posts
+# Import markdown posts from a folder
+uv run python manage.py import_posts --posts-dir /path/to/posts
 
 # Create migrations after model changes
 uv run python manage.py makemigrations
