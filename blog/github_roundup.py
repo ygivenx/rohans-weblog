@@ -589,6 +589,9 @@ _SEMVER_RE = re.compile(
     r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:([-+].*))?$",
     re.IGNORECASE,
 )
+_TAG_PACKAGE_RE = re.compile(
+    r"^(?:.*[@/]|[a-z][\w.-]*[-_])(?=v?\d+\.\d+)", re.IGNORECASE
+)
 _PRERELEASE_RE = re.compile(
     r"(?:^|[-._+])(?:alpha|beta|rc|pre|preview|dev|nightly|canary|snapshot)\d*(?:$|[-._+])",
     re.IGNORECASE,
@@ -2579,6 +2582,8 @@ def _parse_semver(tag):
     clean = (tag or "").strip()
     if is_prerelease_tag(clean):
         return None
+    # Monorepos prefix the package: `@acme/cli@0.3.52`, `cli/v0.3.52`, `cli-v0.3.52`.
+    clean = _TAG_PACKAGE_RE.sub("", clean)
     m = _SEMVER_RE.match(clean)
     if not m:
         return None
