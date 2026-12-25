@@ -95,6 +95,21 @@ rohans-weblog/
 See the [research and publishing guide](research/README.md) for run history,
 draft revisions, visual explainers and the manual Medical Weekly workflow.
 
+### Email digests to subscribers
+
+The first time a digest is published, one `DigestDelivery` row is queued for each
+active subscriber who signed up for digests. The `send-digest-emails` Dagu job sends
+the queue every 10 minutes through the SMTP server in `EMAIL_HOST`, `EMAIL_PORT`,
+`EMAIL_HOST_USER` and `EMAIL_HOST_PASSWORD`, from `DIGEST_FROM_EMAIL`. Every email
+carries an unsubscribe link. Editing or republishing an edition does not resend it.
+
+Nothing is queued or sent until `DIGEST_EMAILS_ENABLED=true`. Before turning it on,
+subscribe with your own address and send yourself the latest digest:
+
+```bash
+uv run python manage.py send_digest_emails --test-to you@example.com
+```
+
 ### Import Posts
 
 Posts live in the database. To import markdown files with YAML frontmatter,

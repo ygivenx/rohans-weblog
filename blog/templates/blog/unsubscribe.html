@@ -1,0 +1,17 @@
+{% extends "blog/base.html" %}
+
+{% block title %}Unsubscribe - Rohan Singh's Weblog{% endblock %}
+
+{% block content %}
+{% if subscriber.is_active %}
+<h2>Unsubscribe from emails?</h2>
+<p class="page-intro">{{ subscriber.email }} will stop getting emails from this site.</p>
+<form method="post">
+    <button type="submit" class="ui-btn ui-btn-primary">Unsubscribe</button>
+</form>
+{% else %}
+<h2>You&rsquo;re unsubscribed</h2>
+<p class="page-intro">{{ subscriber.email }} won&rsquo;t get any more emails from this site.</p>
+<p>Changed your mind? <a href="{% url 'blog:digest_index' %}">Subscribe again on the Digests page</a>.</p>
+{% endif %}
+{% endblock %}

@@ -11,6 +11,7 @@ from django.core.files.storage import default_storage
 from django.core.validators import validate_email
 from django.db.models import F
 from django.http import (
+    Http404,
     HttpResponse,
     JsonResponse,
     HttpResponseBadRequest,
@@ -22,10 +23,12 @@ from django.urls import reverse
 from django.utils.feedgenerator import Rss201rev2Feed
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.text import get_valid_filename
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
 
 from .art_gallery import get_featured_artwork
+from .digest_emails import subscriber_from_token
 from .github_archive import link_stories
 from .intake import (
     DEFAULT_SERIES_SLUG,
@@ -853,17 +856,44 @@ def subscribe(request):
         sep = "&" if "?" in next_url else "?"
         return redirect(f"{next_url}{sep}subscribe_error=invalid")
 
+    wants_digests = source not in Subscriber.NON_DIGEST_SOURCES
     sub, created = Subscriber.objects.get_or_create(
-        email=email, defaults={"source": source, "is_active": True}
+        email=email,
+        defaults={
+            "source": source,
+            "is_active": True,
+            "wants_digests": wants_digests,
+        },
     )
-    if not created and not sub.is_active:
+    if not created:
+        # Signing up again after unsubscribing starts over with the box they used.
+        sub.wants_digests = wants_digests or (sub.is_active and sub.wants_digests)
         sub.is_active = True
-        sub.save(update_fields=["is_active"])
+        sub.save(update_fields=["is_active", "wants_digests"])
 
     if wants_json:
         return JsonResponse({"ok": True, "message": "You're subscribed."})
     sep = "&" if "?" in next_url else "?"
     return redirect(f"{next_url}{sep}subscribed=1")
+
+
+@csrf_exempt  # Mail apps POST here directly (RFC 8058); the signed token is the proof.
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def unsubscribe(request, token):
+    """Ask on GET, unsubscribe on POST, so link scanners cannot unsubscribe anyone."""
+    subscriber = subscriber_from_token(token)
+    if not subscriber:
+        raise Http404("Unknown unsubscribe link")
+    if request.method == "POST" and subscriber.is_active:
+        subscriber.is_active = False
+        subscriber.save(update_fields=["is_active"])
+    return render(
+        request,
+        "blog/unsubscribe.html",
+        # Blank analytics ID keeps the personal link out of the page-view logs.
+        {"subscriber": subscriber, "analytics_website_id": ""},
+    )
 
 
 def _record_outbound_click(request, target_type: str, target_key: str, dest_url: str):

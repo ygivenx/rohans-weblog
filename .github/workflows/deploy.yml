@@ -87,6 +87,12 @@ jobs:
       JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
       GITHUB_TOKEN: ${{ secrets.GH_ROUNDUP_TOKEN }}
       READWISE_TOKEN: ${{ secrets.READWISE_TOKEN }}
+      DIGEST_EMAILS_ENABLED: ${{ vars.DIGEST_EMAILS_ENABLED }}
+      DIGEST_FROM_EMAIL: ${{ vars.DIGEST_FROM_EMAIL }}
+      EMAIL_HOST: ${{ vars.EMAIL_HOST }}
+      EMAIL_PORT: ${{ vars.EMAIL_PORT }}
+      EMAIL_HOST_USER: ${{ secrets.EMAIL_HOST_USER }}
+      EMAIL_HOST_PASSWORD: ${{ secrets.EMAIL_HOST_PASSWORD }}
       VPS_HOST: ${{ vars.VPS_HOST }}
       VPS_USER: ${{ vars.VPS_USER }}
       VPS_PORT: ${{ vars.VPS_PORT }}
@@ -165,6 +171,12 @@ jobs:
             JEV_API_KEY=${{ env.JEV_API_KEY }}
             GITHUB_TOKEN=${{ env.GITHUB_TOKEN }}
             READWISE_TOKEN=${{ env.READWISE_TOKEN }}
+            DIGEST_EMAILS_ENABLED=${{ env.DIGEST_EMAILS_ENABLED }}
+            DIGEST_FROM_EMAIL='${{ env.DIGEST_FROM_EMAIL }}'
+            EMAIL_HOST=${{ env.EMAIL_HOST }}
+            EMAIL_PORT=${{ env.EMAIL_PORT }}
+            EMAIL_HOST_USER=${{ env.EMAIL_HOST_USER }}
+            EMAIL_HOST_PASSWORD='${{ env.EMAIL_HOST_PASSWORD }}'
             ENVEOF
             chmod 600 .env
 

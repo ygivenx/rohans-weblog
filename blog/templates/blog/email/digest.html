@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ digest.title }}</title>
+</head>
+<body style="margin: 0; padding: 24px 16px; font-family: Georgia, serif; font-size: 17px; line-height: 1.6;">
+    <div style="max-width: 620px; margin: 0 auto;">
+        <p style="margin: 0; font-family: Arial, sans-serif; font-size: 13px;">{{ digest.series.name }} &middot; {{ digest.digest_date|date:"F j, Y" }}</p>
+        <h1 style="margin: 6px 0 12px; font-size: 26px; font-weight: normal; line-height: 1.25;">{{ digest.title }}</h1>
+        <p style="font-family: Arial, sans-serif; font-size: 14px;"><a href="{{ digest_url }}">Read it on the site</a></p>
+        {{ body_html|safe }}
+        <hr style="margin: 32px 0 16px; border: 0; border-top: 1px solid #999999;">
+        <p style="font-family: Arial, sans-serif; font-size: 13px;">You get this because you subscribed to digests at rohansweblog.com. <a href="{{ unsubscribe_url }}">Unsubscribe</a></p>
+    </div>
+</body>
+</html>

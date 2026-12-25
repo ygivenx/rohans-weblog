@@ -60,6 +60,22 @@ ANALYTICS_WEBSITE_ID = os.environ.get("ANALYTICS_WEBSITE_ID", "").strip()
 SITE_REF_NAME = os.environ.get("SITE_REF_NAME", "rohansweblog.com").strip()
 CAL_BOOKING_URL = os.environ.get("CAL_BOOKING_URL", "").strip()
 
+# Digest emails. Any provider with an SMTP endpoint works. Nothing is queued or
+# sent until DIGEST_EMAILS_ENABLED is true.
+SITE_URL = os.environ.get("SITE_URL", "https://rohansweblog.com").strip().rstrip("/")
+DIGEST_EMAILS_ENABLED = (
+    os.environ.get("DIGEST_EMAILS_ENABLED", "false").strip().lower() == "true"
+)
+DIGEST_FROM_EMAIL = os.environ.get("DIGEST_FROM_EMAIL", "").strip()
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "").strip()
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "").strip() or 587)
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "").strip()
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "").strip()
+# Port 465 is TLS from the first byte; every other port must upgrade with STARTTLS.
+EMAIL_USE_SSL = EMAIL_PORT == 465
+EMAIL_USE_TLS = not EMAIL_USE_SSL
+EMAIL_TIMEOUT = 30
+
 # Allowed hosts - defaults to localhost for development
 ALLOWED_HOSTS = [
     host.strip()
